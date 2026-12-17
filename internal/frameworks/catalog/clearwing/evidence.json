@@ -1,0 +1,15 @@
+{
+  "name": "Clearwing",
+  "sources": [
+    "Lazarus-ai-OSS/clearwing @08fe47d: agent/tools/recon/discovery_tools.py:36, bundle_tools.py:39"
+  ],
+  "user_agent": {
+    "starts_with": [
+      "clearwing-asm/",
+      "Clearwing/"
+    ],
+    "contains": [
+      " Clearwing/"
+    ]
+  }
+}

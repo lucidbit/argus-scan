@@ -1,0 +1,9 @@
+{
+  "name": "Guardian",
+  "sources": [
+    "zakirkun/guardian-cli @51864a8: tools/playwright_screenshot.py:154"
+  ],
+  "user_agent": {
+    "regex": "^Guardian-CLI/\\d+ \\(security testing"
+  }
+}

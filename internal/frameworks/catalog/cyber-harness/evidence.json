@@ -1,0 +1,11 @@
+{
+  "name": "cyber-harness",
+  "sources": [
+    "chainreactors/cyber-harness @9767f94: tools/search/fetch.go:28"
+  ],
+  "user_agent": {
+    "contains": [
+      "+https://github.com/chainreactors/cyber-harness)"
+    ]
+  }
+}

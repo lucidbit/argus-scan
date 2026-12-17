@@ -1,0 +1,33 @@
+# Local Go binaries and test artifacts
+/argus
+/argus.exe
+/dist/
+/build/
+*.test
+*.prof
+/coverage.out
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Real logs and reports never go in the repository. The synthetic test log is the one exception.
+*.log
+*.log.*
+*.gz
+!tests/fixtures/*.log
+captures/
+argus-report-*
+/report.*
+/review/
+/review.json
+/review.txt
+/approved.txt
+/watch.txt
+*.jsonl
+
+# Keys never go in the repository either.
+.env
+.env.*
+*.pem
+*.key

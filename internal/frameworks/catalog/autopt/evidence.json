@@ -1,0 +1,15 @@
+{
+  "name": "AutoPT",
+  "sources": [
+    "Dizzy-K/AutoPT @fb26e0c: tools/web.py:38",
+    "shiyeshu/Autopt @d152286: builtin_tools.py:37"
+  ],
+  "user_agent": {
+    "starts_with": [
+      "AutoPT/"
+    ],
+    "contains": [
+      " AutoPT/"
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "CyberStrikeAI",
+  "sources": [
+    "Sycun/CyberStrikeAI @1493410: internal/handler/webshell.go:809, webshell_probe.go:18"
+  ],
+  "user_agent": {
+    "contains": [
+      "CyberStrikeAI-WebShell/"
+    ]
+  },
+  "url": {
+    "contains": [
+      "OSPROBE_"
+    ]
+  }
+}

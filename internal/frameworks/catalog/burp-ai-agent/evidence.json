@@ -1,0 +1,13 @@
+{
+  "name": "burp-ai-agent",
+  "sources": [
+    "six2dez/burp-ai-agent @b1738c0: src/main/kotlin/com/six2dez/burp/aiagent/scanner/PayloadGenerator.kt:49, :237 and :411 (XSS, header injection and redirect payloads)"
+  ],
+  "url": {
+    "contains": [
+      "XSS-BURP-AI",
+      "burp-ai-test",
+      "evil-burp-ai"
+    ]
+  }
+}

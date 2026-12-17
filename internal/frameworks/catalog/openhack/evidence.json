@@ -1,0 +1,11 @@
+{
+  "name": "OpenHack",
+  "sources": [
+    "openhackai/OpenHack @8fdfddd (v0.2.4): openhack/tools/oob.py:29 (its default callback host)"
+  ],
+  "url": {
+    "contains": [
+      "oob.openhack.com"
+    ]
+  }
+}

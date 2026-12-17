@@ -1,0 +1,14 @@
+{
+  "name": "Pensar Apex",
+  "sources": [
+    "pensarai/apex @908b78d: src/core/config/config.ts:17, src/core/tools/backends/local.ts:84"
+  ],
+  "user_agent": {
+    "starts_with": [
+      "pensar-apex"
+    ],
+    "contains": [
+      "PensarBot/1.0"
+    ]
+  }
+}

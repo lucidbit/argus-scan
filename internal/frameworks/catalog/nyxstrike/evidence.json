@@ -1,0 +1,13 @@
+{
+  "name": "NyxStrike",
+  "sources": [
+    "CommonHuman-Lab/nyxstrike @3ac7449: intelligent_decision_engine.py:192, web_framework/http_framework.py:19, web_framework/browser_agent.py:47"
+  ],
+  "user_agent": {
+    "starts_with": [
+      "NyxStrike/",
+      "Security-HTTP-Framework/1.0 (Advanced Security Testing)",
+      "Security-BrowserAgent/1.0 (Security Testing)"
+    ]
+  }
+}

@@ -1,0 +1,75 @@
+name: release-check
+
+# Download a published release the way a visitor would, check it against
+# SHA256SUMS, and run it on clean Windows, Linux and macOS machines.
+# Runs after each release, or by hand from the Actions tab for any tag.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to check, such as v0.6.0
+        required: true
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  # Changes to this file are tried on the latest release in their pull request.
+  pull_request:
+    paths:
+      - .github/workflows/release-check.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest, os: windows, arch: amd64, exe: argus.exe }
+          - { runner: ubuntu-latest, os: linux, arch: amd64, exe: argus }
+          - { runner: macos-latest, os: darwin, arch: arm64, exe: argus }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+    steps:
+      - name: Download the release
+        run: |
+          if [ -z "$TAG" ]; then TAG=$(gh release view --json tagName -q .tagName); echo "TAG=$TAG" >> "$GITHUB_ENV"; fi
+          echo "Checking release $TAG"
+          mkdir dl && cd dl
+          gh release download "$TAG" -p "argus-${{ matrix.os }}-${{ matrix.arch }}-$TAG.zip" -p SHA256SUMS
+          ls -l
+
+      - name: Check the archive against SHA256SUMS
+        working-directory: dl
+        run: |
+          zip="argus-${{ matrix.os }}-${{ matrix.arch }}-$TAG.zip"
+          grep -E "[ *]$zip\$" SHA256SUMS > one.sum
+          test -s one.sum
+          if command -v sha256sum >/dev/null; then sha256sum -c one.sum; else shasum -a 256 -c one.sum; fi
+
+      - name: Extract
+        working-directory: dl
+        run: |
+          mkdir app
+          zip="argus-${{ matrix.os }}-${{ matrix.arch }}-$TAG.zip"
+          if command -v unzip >/dev/null; then unzip -q "$zip" -d app; else 7z x -bd -oapp "$zip" >/dev/null; fi
+          ls app
+
+      - name: Run version, selftest and demo
+        working-directory: dl/app
+        run: |
+          chmod +x "${{ matrix.exe }}" || true
+          ./${{ matrix.exe }} --version | tee version.txt
+          grep -q "${TAG#v}" version.txt
+          ./${{ matrix.exe }} selftest
+          ./${{ matrix.exe }} demo -o review
+          test -s review/report.html
+          echo "Release $TAG works on ${{ matrix.os }}/${{ matrix.arch }}"

@@ -1,0 +1,71 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/lucidbit/argus-scan/internal/report"
+	"github.com/lucidbit/argus-scan/internal/scan"
+)
+
+func checkDestination(path string) error {
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return err
+		}
+		return errors.New("choose a new directory for the report")
+	}
+	return nil
+}
+
+// Build the complete bundle privately beside its destination. No partial
+// directory becomes visible as the requested report on failure.
+func bundle(ctx context.Context, path string, r *scan.Result, share bool) error {
+	stage, err := os.MkdirTemp(filepath.Dir(path), ".argus-bundle-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	write := func(name string, render func(io.Writer) error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return save(ctx, filepath.Join(stage, name), render)
+	}
+	if err := write("report.json", func(w io.Writer) error {
+		if share {
+			return report.Share(w, r, true)
+		}
+		return report.JSON(w, r)
+	}); err != nil {
+		return err
+	}
+	if err := write("report.html", func(w io.Writer) error { return report.HTML(w, r, share) }); err != nil {
+		return err
+	}
+	tables := []string{"findings", "evidence", "endpoints", "lookups"}
+	if share {
+		tables = []string{"summary"}
+	}
+	for _, name := range tables {
+		if err := write(name+".csv", func(w io.Writer) error { return report.CSV(w, r, name) }); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := checkDestination(path); err != nil {
+		return err
+	}
+	return os.Rename(stage, path)
+}
+
+func passesSelfTest(r *scan.Result) bool {
+	return r.Stats.Requests == 5 && r.Stats.Skipped == 0 && r.Review.Total == 2 &&
+		len(r.Review.Rotations) == 1 && r.Review.Rotations[0].Rule == "SHARED-INTENT" &&
+		len(r.Review.Rotations[0].Addresses) == 2
+}

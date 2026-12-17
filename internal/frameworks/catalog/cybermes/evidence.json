@@ -1,0 +1,12 @@
+{
+  "name": "Cybermes",
+  "sources": [
+    "Zyrexnn/Cybermes @657b5b2: pkg/fuzz/fuzzer.go:382, pkg/crawl/crawler.go:84, pkg/probe/probe.go:82"
+  ],
+  "user_agent": {
+    "contains": [
+      "Cybermes/",
+      "Cybermes-"
+    ]
+  }
+}

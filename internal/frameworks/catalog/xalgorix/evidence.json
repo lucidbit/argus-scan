@@ -1,0 +1,12 @@
+{
+  "name": "Xalgorix",
+  "sources": [
+    "xalgorix/xalgorix @6f6f334: internal/agent/verify_authbypass.go:113, verify_path_traversal.go:77"
+  ],
+  "url": {
+    "contains": [
+      "-xalgorix-nonexistent-",
+      "xalgorix-missing-"
+    ]
+  }
+}

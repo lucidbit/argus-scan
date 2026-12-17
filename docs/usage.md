@@ -1,0 +1,172 @@
+# Argus CLI guide
+
+[Quick start](../README.md#quick-start) · [Inputs](#choose-your-logs) · [Reports](#export-reports) · [Exit codes](#exit-codes) · [Settings](#customize-a-scan) · [Storage](#storage-and-memory)
+
+## Installation
+
+This guide covers the current pilot build. Argus is a single executable. It needs no separate runtime, server, or rule downloads.
+
+**From source**, use Go 1.22 or newer in the repository root. Argus uses only the Go standard library.
+
+```sh
+go build -trimpath -o argus ./cmd/argus
+./argus selftest
+```
+
+**On Windows**, build and try the demo in PowerShell.
+
+```powershell
+go build -trimpath -o argus.exe ./cmd/argus
+.\argus.exe selftest
+.\argus.exe demo -o review
+```
+
+**From a ZIP**, download `argus-<os>-<arch>-v<version>.zip` from the [releases page](https://github.com/lucidbit/argus-scan/releases). Use `linux`, `darwin` (macOS), or `windows` for the OS and `amd64` (x64) or `arm64` (including Apple silicon) for the architecture. Compare the archive’s SHA-256 with a trusted copy of `SHA256SUMS`. Extract it and skip the build step above.
+
+**Windows warning.** The Windows build is not code-signed yet. If Windows shows “Windows protected your PC”, check the SHA-256 first, then select **More info** and **Run anyway**. Smart App Control, which is on by default on some new Windows 11 PCs, blocks unsigned programs with no option to continue. On those PCs, build Argus with Go as shown above, or run it on Linux, macOS or WSL. Smart App Control can block a locally built copy too.
+
+Check `./argus --version` and `./argus --help` for the version and options you have. The [upgrade notes](#upgrading) cover differences from earlier pilot builds.
+
+## Choose your logs
+
+```sh
+./argus formats detect access.log.gz
+./argus access.log access.log.1.gz --details
+./argus ./logs -o argus-report-site
+gzip -cd access.log.2.gz | ./argus -
+```
+
+`formats detect` samples up to 500 lines and lists the available fields. Argus recognizes gzip and bzip2 by content. Extract ZIP files first. Use `-` for standard input and `--` before paths that look like options or commands.
+
+- Scan rotated logs together. If the logs omit hostnames, use one application per run. Use `--separate-files` to keep unrelated files apart.
+- Argus counts repeated paths and hard links once. It can [match edge and origin records](detection.md#source-identity-and-coverage) by a unique request ID. Overlapping exports without usable IDs can double-count traffic.
+- Use `--format NAME` to require a [specific layout](detection.md#input-layouts). Headerless pipe files need `--format pipe`. For reverse proxies using AWS ALB field order, choose `--format nginx-proxy`.
+- By default, Argus uses the logged peer as the client. Set `--trusted-proxies` only for networks you control. Argus reads forwarded addresses from right to left until it reaches an untrusted address.
+
+## Narrow the search
+
+```sh
+./argus ./logs --since 2026-11-01 --until 2026-12-01 --app shop.example
+./argus ./logs --trusted-proxies 10.1.0.0/16 --allow approved.txt
+./argus ./logs --keyword billing --ioc-file watch.txt
+```
+
+| Option | How it works |
+| --- | --- |
+| `--since` and `--until` | Use UTC dates or RFC 3339 timestamps. The start is inclusive and the end is exclusive. |
+| `--app HOST[,HOST]` | Match exact logged hostnames, ignoring case. Records without a host are excluded. |
+| `--trusted-proxies CIDRS` | Supply a comma-separated list of trusted proxy networks in CIDR notation. |
+| `--allow FILE` | Exclude approved addresses from detection and keep a separate sample. Argus learns normal response patterns from the remaining requests, so exclusions can affect other findings. |
+| `--ioc-file FILE` | Check client addresses against a local text list or dated CSV. |
+| `--keyword TEXT` | Flag a case-insensitive literal in the request target, User-Agent, or Referer. Full reports include the SHA-256 of the lowercased term. |
+
+See [address list examples](indicators.md#local-lists) for both file options. The built-in list covers 173 historical addresses with validity dates ending by 13 December 2026. Argus never refreshes it over the network.
+
+## Review a finding
+
+1. **Check coverage.** Look for missed days, unreadable files, skipped lines, missing fields, and checks that reached a limit.
+2. **Start with priority.** Run `./argus ./logs --details --top 5` for reasons, source lines, and next steps. Visits are ordered by priority, then severity. A possible IP rotation group can include the same visits.
+3. **Verify the outcome.** An edge response can differ from the origin response. An HTTP status alone cannot confirm a sign-in or tell you what data was returned. Compare the cited requests with application and storage logs.
+
+To check a source line, run `./argus show SHA256:LINE FILE`. Use the full digest from `read.files` and a line number starting at 1. Argus verifies the entire file before displaying a masked line. Supply the original compressed file if applicable. For standard input, keep your own copy of the exact bytes if you need to verify them later.
+
+### ARTEX and other client labels
+
+By default, Argus marks a qualifying visit **Suspected ARTEX attack** or **Suspected AI-agent attack** in the terminal and HTML report. Use `--details` to see why. The [attribution rules](detection.md#attack-attribution) combine matching requests with framework signatures or request patterns over time. Confidence describes the estimate of agent activity. Shared addresses, scripts and authorized tests can produce false positives.
+
+The independent `ARTEX-UA` check records specific User-Agent signatures. A marker alone has low severity and priority and leaves the visit unattributed. Clients can imitate labels, so verify who sent the requests separately.
+
+`--experimental ai-assessment` adds a separate analysis with timing, examples, framework hints and exposure estimates in text, JSON and JSON Lines. Both modes run locally without an LLM and produce the same findings, attribution, priorities and exit codes.
+
+## Export reports
+
+By default, Argus prints a terminal summary. `--top N` controls each text list (default 10, maximum 500). Use `--plain` to omit the banner and colors, or `NO_COLOR=1` to keep the banner.
+
+| Output | Example | Contents |
+| --- | --- | --- |
+| Report directory | `-o review` | Self-contained `report.html`, `report.json`, `findings.csv`, `evidence.csv`, `endpoints.csv`, and `lookups.csv` |
+| Single file | `-o review.json` | Ranked report in `.json`, `.jsonl`, or `.txt` format |
+| Standard output | `--json` or `--jsonl` | Ranked JSON or JSON Lines, independent of `--top` |
+| Event stream | `--events -o events.jsonl` | Every detected visit and rotation group, followed by a summary |
+| Counts only | `--share -o overview` | Aggregate HTML, JSON, and `summary.csv` without identifying fields, paths, digests, or evidence |
+
+Use a fresh directory outside your inputs with `-o` or `--output`. A trailing directory separator always requests a directory. Add `--json` or `--jsonl` to a directory export to also write to standard output. Argus can replace a single file after rendering succeeds. It refuses to overwrite inputs, including aliases.
+
+### JSON Lines and SIEM imports
+
+- Use `--jsonl` for a [ranked report](detection.md#json-contract). The first line is a summary. Reports retain up to 500 visits and 100 rotation groups by default.
+- Use `--events` for an [event stream](detection.md#event-stream) that bypasses those report limits. Import `incident` and `rotation` records. Check the final `summary` for counts and `read.partial`. A missing summary means the stream is incomplete.
+
+## Exit codes
+
+Check coverage even when Argus finds suspicious activity. With `--strict`, partial coverage, limited results, or no parsed requests produce exit code `3` after the report is written.
+
+| Code | Meaning |
+| --- | --- |
+| `0` | No findings and adequate coverage, or a successful utility command such as `demo` or `selftest` |
+| `1` | Usage, input, processing, or output error |
+| `2` | Findings, including possible IP rotation, even with partial coverage by default |
+| `3` | Incomplete coverage under `--strict`, with or without findings |
+| `4` | Incomplete coverage without findings |
+| `130` | Interrupted |
+
+Diagnostics go to standard error. A failed write, including a closed output pipe, returns `1`. A report directory already written successfully remains available.
+
+## Customize a scan
+
+Save the overrides you need in `review-settings.json`. This example keeps more findings in reports, recognizes a custom sign-in page, and lowers the threshold for reviewing API activity.
+
+```json
+{
+  "max_visits": 2000,
+  "max_groups": 250,
+  "login_paths": ["/members/enter"],
+  "api_prefixes": ["/service/"],
+  "api_targets": 250
+}
+```
+
+```sh
+./argus ./logs --config review-settings.json -o argus-report-custom
+```
+
+Omitted settings keep their defaults. Larger reports and indexes use more memory. See [all settings and valid ranges](detection.md#optional-settings).
+
+## Storage and memory
+
+Use trusted local temporary storage with room for uncompressed records and intermediate files. Temporary files contain unmasked fields. Argus removes them on completion, handled errors, and normal interruption. A forced kill or power loss can leave files behind.
+
+`--memory-limit` sets a soft Go memory budget (default `1GiB`, minimum `256MiB`). The process can exceed it. For large cases, split by application or independent time windows and check activity near the boundaries.
+
+| Default limit | What happens at the limit |
+| --- | --- |
+| 1 MiB per physical line including the line ending | Argus skips oversized lines and resumes at the next record. |
+| 64 GiB expanded input, 64 GiB temporary storage in use, or 8,192 initial sort runs | Argus stops with a diagnostic if any limit is exceeded. |
+| 3,660 calendar days and 16,384 combinations of scope and day | Extra dates or combinations limit coverage. |
+| 32,768 request IDs and 8 MiB of joined headers across inputs | Unverified matches or lost headers limit coverage. Argus keeps up to 100 examples and skips the index for a single file. |
+| 32,768 rotation candidates, 20,000 numeric route candidates, 4,096 keys, and 1,024 observations per key | The report flags reduced rotation coverage. |
+| 1,024 routes and 1,024 distinct forwarded fields per visit, 32,768 baseline paths, and 131,072 response size keys | The report names the affected checks. |
+| 64 MiB of retained framework evidence, plus 64 MiB for expansion across addresses | The report counts omitted evidence separately from investigation coverage. |
+
+Argus reads one line at a time and sorts batches of about 32 MiB by client, scope, UTC time, and input order. Each application and observation point has its own scope. `--separate-files` also separates scopes by file. An address in several scopes counts once in the address total, with separate visits and coverage for each scope.
+
+Disk merges open up to 32 runs at once. Activity counters continue across 8 MiB segments of a busy visit. Argus leaves split visits unattributed and marks the additional analysis segments in the report.
+
+## Upgrading
+
+- **From 0.6.0** — No changes to detection or output. The Go module path is now `github.com/lucidbit/argus-scan`, and the Windows install note is new.
+- **From 0.5.1** — Build this checkout for default ARTEX checks, `--events`, `--config`, and [updated priorities](detection.md#investigation-priority). Serious behavior such as bulk collection can warrant medium priority on its own.
+- **From 0.4** — `scan` and `hunt` remain aliases. Handle exit codes `2` and `4`, use a recognized suffix for single files, and read CSV columns by name to accommodate new evidence fields.
+- **From the Python CLI** — Run the Go binary by path and check `--version` before updating scripts. You can run it without Python.
+
+## Builds and benchmarks
+
+See [Contributing](../CONTRIBUTING.md) for the test checklist. Run `go run ./scripts` from the repository root to build six platform ZIPs, CycloneDX inventories, and SHA-256 checksums under `dist/`.
+
+```sh
+go test -run '^$' -bench BenchmarkGzipToJSON -benchmem ./internal/cli
+go run ./scripts/workload -n 1000000 -profile distinct > sample.gz
+./argus sample.gz -o argus-report-sample
+```
+
+The `distinct` workload exhausts the default route index. Expect exit code `4`. Other synthetic profiles include `repeated`, `oneip`, and `findings`. The generator is separate from the distributed executable.

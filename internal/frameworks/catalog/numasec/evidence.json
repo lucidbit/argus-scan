@@ -1,0 +1,15 @@
+{
+  "name": "numasec",
+  "sources": [
+    "FrancescoStabile/numasec @1237a2f: src/tool/appsec-probe.ts:218 and :333, src/scanner/dir-fuzzer.ts:123, src/tool/webfetch.ts:99"
+  ],
+  "user_agent": {
+    "regex": "^numasec(?:$|[-/])"
+  },
+  "url": {
+    "contains": [
+      "numasec-xss",
+      "/numasec_404_check_"
+    ]
+  }
+}

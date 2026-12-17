@@ -1,0 +1,3 @@
+# Keep log line references and text fixtures consistent on all platforms.
+* text=auto eol=lf
+*.gz binary

@@ -1,0 +1,20 @@
+{
+  "name": "Blitz Strike",
+  "sources": [
+    "shinthink/blitzstrike @9d7a6ec: src/strike.ts:42 and :288, src/nuclei-scan.ts:20, src/orchestrator.ts:513 and :632, src/browser.ts:91, src/auto-poc.ts:47"
+  ],
+  "user_agent": {
+    "contains": [
+      "blitzstrike"
+    ]
+  },
+  "url": {
+    "contains": [
+      "blitzstrike",
+      "zzblitz",
+      "__blitz_xss__",
+      "/bs-nonexistent-",
+      "evil-blitz.example.com"
+    ]
+  }
+}

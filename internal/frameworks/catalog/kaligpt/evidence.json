@@ -1,0 +1,11 @@
+{
+  "name": "KaliGPT",
+  "sources": [
+    "SudoHopeX/KaliGPT @544aee7: agents/utils/tools/web_request_framework.py:63"
+  ],
+  "user_agent": {
+    "starts_with": [
+      "HackerX WebRequestFramework/"
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "ARIA-X",
+  "sources": [
+    "01NGVI-QINGYI/ARIA-X @cc461e6: src/aria_x/tools/net.py:43 and :940"
+  ],
+  "user_agent": {
+    "starts_with": [
+      "ARIA-X/"
+    ]
+  },
+  "url": {
+    "contains": [
+      "aria-x-soft404-"
+    ]
+  }
+}

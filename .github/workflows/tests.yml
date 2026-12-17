@@ -1,0 +1,90 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, go: "1.22.x" }
+          - { os: ubuntu-latest, go: stable }
+          - { os: windows-2022, go: stable }
+          - { os: windows-2025, go: stable }
+          - { os: macos-latest, go: stable }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+
+      - name: Check formatting, test and vet
+        env:
+          GOPROXY: "off"
+          GOTOOLCHAIN: local
+        run: |
+          test -z "$(gofmt -l cmd internal scripts)"
+          go test ./...
+          go vet ./...
+
+      - name: Race detector
+        if: runner.os == 'Linux' && matrix.go == 'stable'
+        env:
+          GOPROXY: "off"
+        run: go test -race ./...
+
+      - name: Build and run outside the checkout
+        env:
+          CGO_ENABLED: "0"
+          GOPROXY: "off"
+        run: |
+          bin="$RUNNER_TEMP/argus"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then bin="$bin.exe"; fi
+          go build -trimpath -o "$bin" ./cmd/argus
+          cd "$RUNNER_TEMP"
+          "$bin" --version
+          "$bin" selftest > selftest.txt
+          grep -q "Self-test passed" selftest.txt
+          status=0
+          "$bin" "$GITHUB_WORKSPACE/tests/fixtures/access.log" -o review || status=$?
+          test "$status" = 2
+          test -s review/report.html
+          test -s review/evidence.csv
+          grep -q 'argus.report/v1-beta.1' review/report.json
+          grep -q '"severity":' review/report.json
+          grep -q 'Threat severity' review/report.html
+          grep -q 'Investigation priority' review/report.html
+          status=0
+          "$bin" "$GITHUB_WORKSPACE/tests/fixtures/access.log" --experimental ai-assessment --plain -o report.txt || status=$?
+          test "$status" = 2
+          grep -q "Investigate first" report.txt
+          grep -q "Agent      10 visits" report.txt
+          "$bin" demo --details --plain > demo.txt
+          grep -q "SHARED-INTENT" demo.txt
+          "$bin" demo --jsonl > demo.jsonl
+          grep -q '"type":"rotation"' demo.jsonl
+          grep -q "Framework  ARTEX in 4 of the 10 visits" report.txt
+
+      - name: Verify platform packages
+        if: runner.os == 'Linux' && matrix.go == 'stable'
+        env:
+          GOPROXY: "off"
+          GOTOOLCHAIN: local
+        run: |
+          go run ./scripts
+          cd dist
+          sha256sum -c SHA256SUMS
+          for package in *.zip; do unzip -t "$package"; done

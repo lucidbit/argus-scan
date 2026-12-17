@@ -1,0 +1,47 @@
+{
+  "name": "ARTEX",
+  "sources": [
+    "BaaRai/ARTEX @76f8125: config/task_user_agents.go:15 and :65 (the ARTEX-Assessment label)",
+    "BaaRai/Norma @c231bf7: tool/webfetch.go:236 (the library behind ARTEX's WebFetch tool)",
+    "BaaRai/ARTEX @76f8125: skills/api-recon/scripts/harvest_static.py:23, spider_mpa.py:22",
+    "enrich/enrich.go in earlier ARTEX builds and in the artex-global, ScopeWeaver and AntiFox forks"
+  ],
+  "user_agent": [
+    {
+      "level": "confirmed",
+      "regex": "(?-i:^ARTEX-Assessment/\\d)",
+      "what": "ARTEX's own label in the User-Agent, an opt-in setting",
+      "plain": "it named itself ARTEX in its requests"
+    },
+    {
+      "regex": "^norma/\\S",
+      "what": "User-Agent of the Norma client behind ARTEX's WebFetch tool",
+      "plain": "it used the web client built into ARTEX"
+    },
+    {
+      "regex": "(?-i:\\(spa-api-recon(?: spider)?\\))",
+      "what": "User-Agent of ARTEX's api-recon scripts, harvest_static.py and spider_mpa.py",
+      "plain": "it used ARTEX's own scanning scripts"
+    },
+    {
+      "starts_with": ["artex-enrich/"],
+      "what": "User-Agent of ARTEX's enrich probe, in the original version and the artex-global fork",
+      "plain": "it used the name of ARTEX's page checker"
+    },
+    {
+      "starts_with": ["scopeweaver-enrich/"],
+      "what": "User-Agent of the enrich probe in ScopeWeaver, a fork of ARTEX",
+      "plain": "it used the name of ScopeWeaver's page checker (ScopeWeaver is a copy of ARTEX)"
+    },
+    {
+      "regex": "^antifox(?:-enrich)?/\\d",
+      "what": "User-Agent of WebFetch or the enrich probe in AntiFox, a fork of ARTEX",
+      "plain": "it used the web client of AntiFox (a copy of ARTEX)"
+    },
+    {
+      "level": "hint",
+      "regex": "(?:^|[^a-z0-9])(?:artex|artx)(?:$|[^a-z])",
+      "what": "the User-Agent names ARTEX, a name the model chose that any other software can use too"
+    }
+  ]
+}

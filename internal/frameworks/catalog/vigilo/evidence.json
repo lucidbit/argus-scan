@@ -1,0 +1,18 @@
+{
+  "name": "Vigilo",
+  "sources": [
+    "certeu/vigilo @408f226: src/greybox_web/netguard.py:153, src/temporal/activities.py:947, src/greybox_web/tools/injection.py:41 and :46, tools/discovery.py:88, tools/fileops.py:83"
+  ],
+  "user_agent": {
+    "starts_with": [
+      "Vigilo-Greybox/",
+      "Vigilo-Preflight/"
+    ]
+  },
+  "url": {
+    "contains": [
+      "vigilo-probe-"
+    ],
+    "regex": "vgl[0-9a-f]{8}(?:\\\"|%22)|vigilo-?[0-9a-f]{8}"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "RAPTOR",
+  "sources": [
+    "gadievron/raptor @1b924c2: core/run/wire_profile.py:48"
+  ],
+  "user_agent": {
+    "starts_with": [
+      "RAPTOR Security Scanner (Authorized Testing"
+    ]
+  }
+}

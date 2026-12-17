@@ -1,0 +1,22 @@
+{
+  "name": "Agentic Bug Hunter",
+  "sources": [
+    "awarexone/Agentic-Bug-Hunter @82f4512: bughunter/tools/verifiers/base.py:31 (and each tool's own agentic-bug-hunter/<tool>), _spray_http_form.py:57, waf_response_analyzer.py:365 and :416, dom_xss_harness.py:58"
+  ],
+  "user_agent": {
+    "starts_with": [
+      "agentic-bug-hunter/"
+    ],
+    "contains": [
+      ") Bug-Bounty-Research",
+      "(compatible; waf-response-analyzer/"
+    ]
+  },
+  "url": {
+    "contains": [
+      "?_waftest=",
+      "&_waftest=",
+      "__cbbx"
+    ]
+  }
+}

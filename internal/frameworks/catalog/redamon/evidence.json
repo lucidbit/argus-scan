@@ -1,0 +1,18 @@
+{
+  "name": "RedAmon",
+  "sources": [
+    "samugit83/redamon @bfa40db: recon/cache_scan/scanner.py:103, safety.py:25 and :30, deception.py:108, recon/main_recon_modules/js_recon.py:226"
+  ],
+  "user_agent": {
+    "contains": [
+      "RedAmon/",
+      "RedAmon-"
+    ]
+  },
+  "url": {
+    "contains": [
+      "redamon-poc.invalid"
+    ],
+    "regex": "rdmn[0-9a-f]{6}"
+  }
+}

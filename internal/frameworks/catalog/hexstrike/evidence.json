@@ -1,0 +1,17 @@
+{
+  "name": "HexStrike",
+  "sources": [
+    "0x4m4/hexstrike-ai @d689933: hexstrike_server.py:13287, :13644 and :13819"
+  ],
+  "user_agent": {
+    "contains": [
+      "HexStrike-HTTP-Framework/",
+      "HexStrike-BrowserAgent/"
+    ]
+  },
+  "url": {
+    "contains": [
+      "hexstrikeXSSTest123"
+    ]
+  }
+}

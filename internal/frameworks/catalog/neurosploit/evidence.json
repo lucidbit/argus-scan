@@ -1,0 +1,17 @@
+{
+  "name": "NeuroSploit",
+  "sources": [
+    "JoasASantos/NeuroSploit @5600df4: crates/harness/src/pipeline.rs:748, probe.rs:438, validation.rs:353 and oob.rs:139 (its NEUROSPLOIT markers and neurosploit callback hosts)"
+  ],
+  "user_agent": {
+    "starts_with": [
+      "NeuroSploit/"
+    ]
+  },
+  "url": {
+    "contains": [
+      "nrsplt_baseline_404_check_9x7",
+      "neurosploit"
+    ]
+  }
+}

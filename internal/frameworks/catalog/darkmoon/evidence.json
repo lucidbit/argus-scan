@@ -1,0 +1,11 @@
+{
+  "name": "DarkMoon",
+  "sources": [
+    "ASCIT31/Dark-Moon @69b83b2: ot/lib/darkmoon_ot_probe/ot_http.py:69"
+  ],
+  "user_agent": {
+    "starts_with": [
+      "Darkmoon-OT-ReadOnly"
+    ]
+  }
+}

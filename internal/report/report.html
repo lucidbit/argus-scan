@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Argus • Access log review</title>
+<style>
+*{box-sizing:border-box}body{background:#f3f6fa;color:#14243b;font:16px/1.55 system-ui,sans-serif;margin:0}
+main,header div{width:min(1100px,92%);margin:auto}header{background:#14243b;padding:1.4rem 0;color:white;letter-spacing:.08em}
+small{color:#54677b}header small{color:#abcbd6}h1{font-size:clamp(1.6rem,4vw,2.5rem);line-height:1.18;margin-bottom:.4em}
+h2{margin:1.6em 0 .4em;font-size:1.3rem}p{margin:.55em 0}main{padding-bottom:4rem}
+article,details{margin:.8em 0;background:white;border:1px solid #d7dfe9;border-radius:10px;padding:.8em 1em;overflow-wrap:anywhere}
+article details{padding:.6em 0;border:0;border-top:1px solid #dde5ee;border-radius:0}
+summary{color:#005c66;font-weight:600;cursor:pointer}code{font-size:.88em;overflow-wrap:anywhere}
+b,.day{display:inline-block;background:#e4eef9;color:#194c74;border-radius:.32em;padding:.16em .5em;margin:0 .3em .3em 0}
+.day{font-size:.86em}.adequate{background:#daf3ec;color:#07594d}.partial,.medium{background:#ffedc4;color:#684100}
+.insufficient,.high,.critical{background:#ffe3dc;color:#862d1e}.evidence{border-left:3px solid #c9dce8;margin:.8em 0;padding-left:1em}
+.ratings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:.7rem;margin:.9rem 0}
+.ratings div{padding:.65em .85em;border-radius:6px;background:#f3f6fa}
+.ratings b{float:right;text-transform:uppercase;font-size:.8rem;margin:0 0 .25rem .5rem}
+.ratings p{font-size:.92rem;clear:both;margin:.35rem 0 0}
+article>strong{font-size:1.05rem}
+.attribution{background:#ece9ff;color:#49388a}
+@media print{body{background:#fff}article{break-inside:avoid}}
+</style></head>
+<body><header><div>ARGUS &nbsp; <small>{{.Version}} · OFFLINE REVIEW{{if .Share}} · AGGREGATES ONLY{{end}}</small></div></header>
+<main>
+<h1>{{if or .Visits .Groups}}{{plural .Visits "visit"}} to review · {{plural .Groups "possible IP rotation group"}}{{else if .Partial}}Insufficient coverage to clear the window{{else}}No findings in assessable traffic{{end}}</h1>
+<p>{{plural .Requests "request"}} · {{plural .Skipped "skipped line"}} · {{if .Partial}}<b class="partial">Partial coverage</b>{{else}}Coverage adequate for the selected records{{end}}</p>
+{{if .Visits}}
+<p><strong>Threat severity</strong> &nbsp;{{index .Severities "critical"}} critical · {{index .Severities "high"}} high · {{index .Severities "medium"}} medium · {{index .Severities "low"}} low</p>
+<p><strong>Investigation priority</strong> &nbsp;{{index .Priorities "high"}} high · {{index .Priorities "medium"}} medium · {{index .Priorities "low"}} low</p>
+<small>Both counts describe the same visits. Rotation groups are counted separately.</small>
+{{end}}
+{{if .OmittedVisits}}<p>{{plural .OmittedVisits "lower-ranked visit"}} omitted. Totals include all visits to review.</p>{{end}}
+{{if .OmittedGroups}}<p>{{plural .OmittedGroups "lower-ranked rotation group"}} omitted. Totals include all detected groups.</p>{{end}}
+{{if .Share}}<p>This aggregate report omits identifiers and individual evidence.</p>{{else}}
+{{if or .OmittedVisits .OmittedGroups}}<p>Use <code>--events -o events.jsonl</code> to save every detected visit and rotation group.</p>{{end}}
+<h2>Coverage in UTC</h2>
+{{range .Read.Days}}<span class="day {{.Grade}}">{{.Date}} · {{.Grade}}{{if .Gap}} · gap over 1 h{{end}}</span>{{else}}No dated records{{end}}
+{{if .Read.ScopeIssues}}<details><summary>Coverage issues by application and observation point</summary>
+{{range .Read.ScopeIssues}}<div>{{.Date}} · {{.Grade}}{{if .Host}} · {{.Host}}{{end}}{{if .Point}} · {{.Point}}{{end}}{{if .Source}} · source {{.Source}}{{end}}{{if .Gap}} · gap over 1 h{{end}}</div>{{end}}</details>{{end}}
+<p>Origin status recorded on {{.Read.OriginKnown}} of {{.Read.Observations}} observations. {{.Read.MissingAgent}} missing client labels, {{.Read.MissingOutcome}} missing outcomes and {{.Read.MissingSize}} missing sizes.</p>
+<p>{{.Read.Late}} late records included · {{.Read.Allowed}} allowlisted · {{.Read.Excluded}} outside selection · {{len .Read.Errors}} input errors · {{.Read.Correlation.Joined}} joined pairs · {{.Read.Correlation.Ambiguous}} ambiguous IDs</p>
+{{range .Limits}}<b class="partial">Limited checks for {{.}}</b>{{end}}
+{{if .Read.Correlation.Unindexed}}<p>{{.Read.Correlation.Unindexed}} observations outside the join index.</p>{{end}}
+{{if .Read.Unresolved}}<p>{{.Read.Unresolved}} unresolved proxy chains.</p>{{end}}
+{{if .Read.Limited}}<p>Calendar truncated.</p>{{end}}
+{{if .Read.Segments}}<p>{{.Read.Segments}} extra segments may limit visit-level assessment.</p>{{end}}
+{{if .Read.Correlation.Examples}}<details><summary>Request ID comparisons</summary>
+{{range .Read.Correlation.Examples}}<p>{{.Reason}}</p>{{range .Observations}}<div class="evidence"><code>{{observed .}}</code></div>{{end}}{{end}}</details>{{end}}
+<h2>Review queue</h2>
+<p>Severity describes the observed activity. Priority tells you what to investigate first, based on the recorded outcomes.</p>
+<p>Attack attribution is an estimate. Shared addresses and ordinary scripts can produce similar patterns. Client labels can be imitated. HTTP responses alone cannot establish authentication or data access. Rotation groups may overlap with visits.</p>
+{{range .Rows}}<article>
+<strong>{{.ID}} · {{clients .Observed.Clients}}</strong> {{.Application}} {{.Point}}
+{{if .AgentConfidence}}<p><b class="attribution">{{attackLabel .Attribution}}</b> <small>{{.AgentConfidence}} confidence in agent activity</small><br>{{.AttributionReason}}</p>{{end}}
+{{range .Evidence}}{{if eq .Signal "ARTEX-UA"}}<p><b>ARTEX-UA · {{.Record.UserAgent}}</b> {{.Description}}</p>{{end}}{{end}}
+<p><small>{{utc .Observed.Start}} to {{utc .Observed.End}} · {{plural .Observed.Requests "request"}}</small></p>
+{{if .Outcome.Responses}}<p>Recorded outcomes{{range $outcome, $count := .Outcome.Responses}} · {{$count}} {{$outcome}}{{end}} · {{.Outcome.Blocked}} blocked at the edge · {{.Outcome.Origin}} with origin responses</p>{{end}}
+<div class="ratings">
+<div><b class="{{.Severity.Level}}">{{.Severity.Level}}</b><strong>Threat severity</strong>
+{{if ne .Severity.Reason .Priority.Reason}}<p>{{.Severity.Reason}}</p>{{end}}</div>
+<div><b class="{{.Priority.Level}}">{{.Priority.Level}}</b><strong>Investigation priority</strong>
+{{if ne .Severity.Reason .Priority.Reason}}<p>{{.Priority.Reason}}</p>{{end}}</div>
+</div>
+{{if eq .Severity.Reason .Priority.Reason}}<p>{{.Priority.Reason}}</p>{{end}}
+<p><strong>Next</strong> &nbsp;{{.Next}}</p>
+<details><summary>Review supporting records</summary>
+{{range .Evidence}}<div class="evidence"><strong>{{.Signal}}</strong> &nbsp;{{.Description}}<br><code>{{observed .Record}}</code></div>{{end}}
+</details></article>{{end}}
+<details><summary>Inputs and provenance</summary>
+<p>Argus {{.Version}} · embedded rules, unsigned · no online enrichment</p>
+{{range .Read.Files}}<p>{{.Path}} · {{.Lines}} lines<br><code>{{if .SHA256}}{{.SHA256}}{{else}}Digest unavailable{{end}}</code></p>{{end}}
+</details>{{end}}</main></body></html>
