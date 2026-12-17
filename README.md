@@ -1,4 +1,4 @@
-# ![Argus](docs/argus.svg)
+# ![Argus](docs/header.png)
 
 **Argus is an offline command-line tool for detecting agentic attacks in web access logs.**
 
