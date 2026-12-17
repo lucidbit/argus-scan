@@ -111,7 +111,7 @@ func archive(path, binary, executable, sbom string) error {
 		mode     os.FileMode
 	}{
 		{binary, executable, 0755}, {sbom, "sbom.cdx.json", 0644}, {"README.md", "README.md", 0644}, {"LICENSE", "LICENSE", 0644}, {"NOTICE", "NOTICE", 0644}, {"SECURITY.md", "SECURITY.md", 0644},
-		{"docs/argus.svg", "docs/argus.svg", 0644}, {"docs/argus-demo.svg", "docs/argus-demo.svg", 0644},
+		{"docs/header.png", "docs/header.png", 0644}, {"docs/argus-demo.svg", "docs/argus-demo.svg", 0644},
 		{"docs/usage.md", "docs/usage.md", 0644}, {"docs/detection.md", "docs/detection.md", 0644},
 		{"docs/indicators.md", "docs/indicators.md", 0644}, {artexEvidence, artexEvidence, 0644},
 		{"CONTRIBUTING.md", "CONTRIBUTING.md", 0644},
