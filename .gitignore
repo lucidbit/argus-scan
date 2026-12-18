@@ -11,7 +11,7 @@
 .DS_Store
 Thumbs.db
 
-# Real logs and reports never go in the repository. The synthetic test log is the one exception.
+# Real logs and reports never go in the repository. The synthetic test logs are the one exception.
 *.log
 *.log.*
 *.gz
