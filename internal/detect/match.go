@@ -122,11 +122,13 @@ func New(c frameworks.Catalog) *Engine {
 	return &Engine{catalog: c, agents: map[string]agentMatches{}, targets: map[string]matches{}, headers: map[string][]string{}}
 }
 
-// WithExploits names known exploits in request targets. An exploit-level
-// hit also counts as a request match of the existing "exploit" kind.
+// WithExploits names known exploits in request targets and User-Agents. An
+// exploit-level hit also counts as a request match of the existing "exploit"
+// kind.
 func (e *Engine) WithExploits(c exploits.Catalog) *Engine {
 	e.exploits = c
 	clear(e.targets)
+	clear(e.agents)
 	return e
 }
 
@@ -147,6 +149,7 @@ func (e *Engine) agent(s string) agentMatches {
 	}
 	result := agentMatches{client: Classify(s)}
 	result.signs = e.catalog.Match(s, false)
+	result.exploits = e.exploits.MatchAgent(s)
 	// Normalize padding only for the default marker. The original catalog
 	// matches also feed independent behavior checks and the optional review.
 	agent, signs := strings.TrimSpace(s), result.signs
@@ -251,7 +254,10 @@ func (e *Engine) annotate(reqs []Request, collectExamples bool) ([]event, []*mar
 		a := e.agent(r.Client())
 		m := e.matchTarget(r)
 		ev := &events[i]
-		*ev = event{Request: r, client: a.client, artex: a.artex, kinds: m.kinds[:len(m.kinds):len(m.kinds)], exploits: m.exploits}
+		*ev = event{Request: r, client: a.client, artex: a.artex, kinds: m.kinds[:len(m.kinds):len(m.kinds)], exploits: exploits.Merge(m.exploits, a.exploits)}
+		if len(a.exploits) > 0 && slices.ContainsFunc(ev.exploits, func(h exploits.Hit) bool { return h.Level == exploits.Exploit }) {
+			ev.kinds = addKind(ev.kinds, "exploit")
+		}
 		for _, kind := range e.matchHeaders(r) {
 			ev.kinds = addKind(ev.kinds, kind)
 		}
