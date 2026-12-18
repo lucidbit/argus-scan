@@ -37,6 +37,40 @@ func TestIISColumnsAndFileBoundaries(t *testing.T) {
 	}
 }
 
+// IIS logs non-ASCII stem characters unescaped. Unicode spaces and line
+// separators belong to the value: only ASCII spaces and tabs separate columns.
+func TestIISUnicodeSpacesStayInTheStem(t *testing.T) {
+	var p Parser
+	p.Parse("#Software: Microsoft Internet Information Services 10.0")
+	p.Parse("#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(User-Agent) cs(Referer) sc-status sc-substatus sc-win32-status time-taken")
+	for _, sep := range []string{"\u2028", "\u2029", "\u0085", "\u00a0", "\u3000", "\u1680", "\u200a"} {
+		stem := "/(X(A))/:\u201d,1)" + sep + "x/.../Windows/default.aspx/"
+		r, f := p.Parse("2026-12-10 08:01:00 10.0.0.5 GET " + stem + ` \..\..?x 443 - 192.0.2.11 Mozilla/5.0 - 500 0 0 210`)
+		if f != "iis-w3c" || r.IP != "192.0.2.11" || r.Status != 500 || r.Query != `\..\..?x` || !strings.Contains(r.Path, "default.aspx") {
+			t.Errorf("%U: %q %+v", []rune(sep)[0], f, r)
+		}
+	}
+	r, f := p.Parse("2026-12-10 08:01:01\t10.0.0.5 GET /a - 443 - 192.0.2.11 Mozilla/5.0 - 200 0 0 1")
+	if f != "iis-w3c" || r.Path != "/a" || r.Status != 200 {
+		t.Fatalf("tab separator: %q %+v", f, r)
+	}
+}
+
+// An ANSI-encoded IIS log replaces characters outside its code page with a
+// question mark. The stem keeps it and the query column stays separate.
+func TestIISStemQuestionMarkIsNotAQuery(t *testing.T) {
+	var p Parser
+	p.Parse("#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(User-Agent) cs(Referer) sc-status sc-substatus sc-win32-status time-taken")
+	r, f := p.Parse("2026-12-08 01:00:01 198.51.100.20 GET /k_\x94,1)?x/.../default.aspx/ \\..\\..?x 80 - 192.0.2.33 fx - 500 0 0 1")
+	if f != "iis-w3c" || r.Path != "/k_\x94,1)?x/.../default.aspx/" || r.Query != `\..\..?x` || r.Status != 500 {
+		t.Fatalf("%q %+v", f, r)
+	}
+	r, f = p.Parse("2026-12-08 01:00:02 198.51.100.20 GET /k?.txt - 80 - 192.0.2.33 fx - 404 0 2 1")
+	if f != "iis-w3c" || r.Path != "/k?.txt" || r.Query != "" || r.URI() != "/k?.txt" {
+		t.Fatalf("%q %+v", f, r)
+	}
+}
+
 func TestStructuredFieldMeanings(t *testing.T) {
 	var p Parser
 	for _, tc := range []struct {

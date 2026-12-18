@@ -314,6 +314,12 @@ func fromFields(m fields) (Request, bool) {
 			return r, false
 		}
 		r.Method, r.Path, r.Query = splitRequest(method + " " + safe.Printable(target))
+		// W3C logs the query in cs-uri-query, so cs-uri-stem is a path even
+		// when it contains a question mark. An ANSI-encoded IIS log writes one
+		// for each character its code page lacks, such as U+2028.
+		if stem := m.get("cs-uri-stem"); stem == target && r.Method != "" && strings.HasPrefix(stem, "/") {
+			r.Path, r.Query = safe.Printable(stem), ""
+		}
 	}
 	if r.Method == "" || r.Path == "" {
 		return r, false

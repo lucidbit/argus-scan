@@ -19,7 +19,7 @@ func (p *Parser) header(line string) string {
 		p.fields, p.layout = nil, ""
 	case "#date", "#remark":
 	case "#fields":
-		return p.columns(strings.Fields(tail), "w3c")
+		return p.columns(splitColumns(tail), "w3c")
 	default:
 		key, rest, _ := strings.Cut(line, "\t")
 		switch key {
@@ -92,12 +92,20 @@ func (p *Parser) columns(names []string, layout string) string {
 	return "header"
 }
 
+// splitColumns splits W3C-style columns on ASCII spaces and tabs only. IIS writes
+// other Unicode, including the line and paragraph separators that exploit
+// payloads carry, unescaped inside cs-uri-stem. strings.Fields would split
+// those values and lose the whole record.
+func splitColumns(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == '\t' })
+}
+
 func (p *Parser) columnRow(line string) (Request, bool) {
 	var values []string
 	if p.layout == "zeek" || p.layout == "cloudfront" && strings.Contains(line, "\t") {
 		values = strings.SplitN(line, "\t", len(p.fields)+1)
 	} else {
-		values = strings.Fields(line)
+		values = splitColumns(line)
 	}
 	if len(values) != len(p.fields) {
 		return Request{}, false
