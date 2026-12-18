@@ -155,9 +155,25 @@ func (v *Incident) rankedChecks() int {
 	return n
 }
 
+// exploitOutcome orders visits with equal ratings: a likely exploit success
+// before a possible one, before none.
+func (v *Incident) exploitOutcome() int {
+	outcome := 0
+	for _, x := range v.Exploits {
+		switch {
+		case x.LikelySuccess > 0:
+			return 2
+		case x.PossibleSuccess > 0:
+			outcome = 1
+		}
+	}
+	return outcome
+}
+
 func rank(a, b Incident) int {
 	return cmp.Or(cmp.Compare(priority(b.Priority), priority(a.Priority)),
 		cmp.Compare(priority(b.Severity), priority(a.Severity)),
+		cmp.Compare(b.exploitOutcome(), a.exploitOutcome()),
 		cmp.Compare(b.rankedChecks(), a.rankedChecks()), cmp.Compare(b.Matched, a.Matched),
 		a.First.Compare(b.First), strings.Compare(a.IP, b.IP), strings.Compare(a.Application, b.Application), strings.Compare(a.Point, b.Point))
 }
