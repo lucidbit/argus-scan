@@ -19,10 +19,10 @@ const maxFrame = 8 << 20
 
 var errFrame = errors.New("invalid temporary sort record")
 
-func textFields(r *logs.Request) [17]*string {
-	return [17]*string{&r.Scope, &r.IP, &r.Method, &r.Path, &r.Query,
+func textFields(r *logs.Request) [18]*string {
+	return [18]*string{&r.Scope, &r.IP, &r.Method, &r.Path, &r.Query,
 		&r.Peer, &r.RequestID, &r.IDKind, &r.EdgeAction, &r.Precision,
-		&r.Referer, &r.Agent, &r.User, &r.File, &r.Host, &r.Point, &r.Forwarded,
+		&r.Referer, &r.Agent, &r.User, &r.File, &r.Host, &r.Point, &r.Forwarded, &r.Headers,
 	}
 }
 
@@ -114,7 +114,7 @@ func decodeFrame(data []byte, r *logs.Request) error {
 	*r = logs.Request{Time: time.Unix(v[0], v[1]).UTC(), Offset: v[2], Status: int(v[3]),
 		Size: v[4], DurationMS: v[5], OriginStatus: int(v[6]),
 		Line: int(v[7]), FileNumber: int(v[8]), InputOrder: int(v[9]), SourceBytes: int(v[10])}
-	var lengths [17]int
+	var lengths [18]int
 	total := 0
 	for i := range lengths {
 		n, used := binary.Uvarint(data)

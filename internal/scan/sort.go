@@ -52,7 +52,7 @@ func compare(a, b *logs.Request) int {
 // controls can take more space than the original record.
 func weight(r logs.Request) int {
 	fields := len(r.IP) + len(r.Method) + len(r.Path) + len(r.Query) + len(r.User) + len(r.Agent) + len(r.Referer)
-	return 456 + max(r.SourceBytes, fields) + len(r.File) + len(r.Scope) + len(r.Forwarded) + len(r.Peer) + len(r.RequestID)
+	return 472 + max(r.SourceBytes, fields) + len(r.File) + len(r.Scope) + len(r.Forwarded) + len(r.Peer) + len(r.RequestID) + len(r.Headers)
 }
 
 func (s *sorter) add(r logs.Request) error {

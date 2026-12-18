@@ -58,10 +58,15 @@ func (p *Parser) columns(names []string, layout string) string {
 	}
 	switch layout {
 	case "w3c":
-		if !seen["date"] || !seen["time"] || !seen["c-ip"] || !seen["cs-method"] {
+		// IIS lets an administrator drop cs-method from the site log. Such
+		// rows keep their target and count as missing a core field.
+		if !seen["date"] || !seen["time"] || !seen["c-ip"] {
 			return ""
 		}
 		httpErr := seen["s-reason"] || seen["s-queuename"]
+		if !seen["cs-method"] && (cloud || httpErr) {
+			return ""
+		}
 		switch {
 		case cloud:
 			if httpErr || seen["cs-host"] || seen["sc-win32-status"] || seen["sc-substatus"] || seen["origin_status"] {
@@ -153,7 +158,48 @@ func (p *Parser) columnRow(line string) (Request, bool) {
 	} else {
 		r.Point = "w3c"
 	}
+	r.Headers = customHeaders(p.fields, m)
 	return r, true
+}
+
+// IIS 8.5 and later log chosen request headers as custom fields, named as the
+// administrator likes, usually cs(Name) or X-Name. Keep those that no other
+// field takes, bounded. Cookies stay out: they carry session secrets.
+var standardColumns = map[string]bool{
+	"cs(user-agent)": true, "cs(referer)": true, "cs(cookie)": true, "cs(host)": true,
+	"cs(x-forwarded-for)": true, "x-forwarded-for": true,
+}
+
+func customHeaders(names []string, m fields) string {
+	var b strings.Builder
+	for _, k := range names {
+		v := m[k]
+		if standardColumns[k] || v == "" || v == "-" {
+			continue
+		}
+		name, ok := strings.CutPrefix(k, "cs(")
+		if ok {
+			name, ok = strings.CutSuffix(name, ")")
+		} else if strings.HasPrefix(k, "x-") {
+			name, ok = k, true
+		}
+		if !ok || name == "" || strings.ContainsAny(name, ": ") || b.Len()+len(name)+len(v) > 2048 {
+			continue
+		}
+		// IIS writes a space in any field as a plus sign.
+		b.WriteString(name + ": " + safe.Printable(strings.ReplaceAll(v, "+", " ")) + "\n")
+	}
+	return b.String()
+}
+
+// Header returns the value of a logged request header, without case.
+func (r *Request) Header(name string) (string, bool) {
+	for _, line := range strings.Split(r.Headers, "\n") {
+		if k, v, ok := strings.Cut(line, ": "); ok && strings.EqualFold(k, name) {
+			return v, true
+		}
+	}
+	return "", false
 }
 
 // A Zeek uid describes a connection and can recur across HTTP requests.

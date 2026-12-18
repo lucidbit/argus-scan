@@ -71,6 +71,49 @@ func TestIISStemQuestionMarkIsNotAQuery(t *testing.T) {
 	}
 }
 
+// IIS can drop cs-method from a site log. The record keeps its target, the
+// method stays unknown and coverage counts a missing core field.
+func TestIISWithoutMethodColumn(t *testing.T) {
+	var p Parser
+	p.Parse("#Software: Microsoft Internet Information Services 10.0")
+	if _, f := p.Parse("#Fields: date time c-ip cs-uri-query cs-uri-stem sc-status X-Forwarded-For"); f != "header" {
+		t.Fatal(f)
+	}
+	r, f := p.Parse("2026-12-08 02:00:00 198.51.100.40 a=%22,1)%0a /x.txt 404 203.0.113.99")
+	if f != "iis-w3c" || r.Method != "" || r.URI() != "/x.txt?a=%22,1)%0a" || r.Status != 404 || r.IP != "198.51.100.40" {
+		t.Fatalf("%q %+v", f, r)
+	}
+	if _, f = p.Parse("2026-12-08 02:00:01 198.51.100.40 - x.txt 404 -"); f != "" {
+		t.Fatal("relative stem accepted")
+	}
+	// A layout that logs the method still rejects a row without one.
+	p.Parse("#Fields: date time c-ip cs-method cs-uri-stem sc-status")
+	if _, f = p.Parse("2026-12-08 02:00:02 198.51.100.40 - /x.txt 404"); f != "" {
+		t.Fatal("missing method accepted")
+	}
+	// HTTP.sys and CloudFront logs always carry the method.
+	if _, f = p.Parse("#Fields: date time c-ip c-port s-ip s-port cs-version cs-uri sc-status s-reason s-queuename"); f != "" {
+		t.Fatal("HTTPERR header without method accepted")
+	}
+}
+
+// IIS 8.5 custom fields can log request headers. Cookies stay out.
+func TestIISCustomHeaderFields(t *testing.T) {
+	var p Parser
+	p.Parse("#Software: Microsoft Internet Information Services 10.0")
+	p.Parse("#Fields: date time c-ip cs-method cs-uri-stem cs-uri-query sc-status cs(User-Agent) cs(Cookie) X-Forwarded-For X-Cmd cs(X-C) cs(Empty)")
+	r, f := p.Parse("2026-12-18 10:39:08 192.0.2.7 GET /x - 200 Mozilla/5.0 sid=secret 203.0.113.9 cmd+/c+whoami whoami - ")
+	if f != "iis-w3c" || r.Headers != "x-cmd: cmd /c whoami\nx-c: whoami\n" {
+		t.Fatalf("%q %q", f, r.Headers)
+	}
+	if v, ok := r.Header("X-CMD"); !ok || v != "cmd /c whoami" {
+		t.Errorf("lookup %q %v", v, ok)
+	}
+	if _, ok := r.Header("cookie"); ok || strings.Contains(r.Headers, "secret") {
+		t.Error("cookie kept")
+	}
+}
+
 func TestStructuredFieldMeanings(t *testing.T) {
 	var p Parser
 	for _, tc := range []struct {

@@ -309,6 +309,10 @@ func fromFields(m fields) (Request, bool) {
 		if method != "" && !strings.EqualFold(r.Method, method) || target != "" && r.URI() != target {
 			return r, false
 		}
+	} else if _, logged := m["cs-method"]; !logged && m.get("cs-uri-stem") != "" && strings.HasPrefix(m["cs-uri-stem"], "/") {
+		// A W3C site log without the method column. The method stays
+		// unknown and coverage counts the record as incomplete.
+		r.Path = safe.Printable(m["cs-uri-stem"])
 	} else {
 		if !methodName.MatchString(method) || target == "" {
 			return r, false
@@ -321,7 +325,7 @@ func fromFields(m fields) (Request, bool) {
 			r.Path, r.Query = safe.Printable(stem), ""
 		}
 	}
-	if r.Method == "" || r.Path == "" {
+	if _, logged := m["cs-method"]; logged && r.Method == "" || r.Path == "" {
 		return r, false
 	}
 	if q := m.get("cs-uri-query", "query_string", "args", "query"); r.Query == "" {

@@ -26,14 +26,17 @@ type Request struct {
 	Referer, Agent, User          string
 	File                          string
 	Host, Point, Forwarded        string // forwarded chain as logged
-	DurationMS                    int64
-	OriginStatus                  int    // ALB or edge log only, zero when absent
-	Scope                         string // immutable application and observation point partition
-	CatchAll                      bool
-	Line                          int
-	FileNumber                    int
-	InputOrder                    int // request number across the complete input, before sorting
-	SourceBytes                   int // include any retained, unparsed tail in memory estimates
+	// Headers holds request headers that an IIS custom field logged and no
+	// other field takes, one "name: value" per line, such as "x-cmd: whoami".
+	Headers      string
+	DurationMS   int64
+	OriginStatus int    // ALB or edge log only, zero when absent
+	Scope        string // immutable application and observation point partition
+	CatchAll     bool
+	Line         int
+	FileNumber   int
+	InputOrder   int // request number across the complete input, before sorting
+	SourceBytes  int // include any retained, unparsed tail in memory estimates
 }
 
 func (r Request) URI() string {
