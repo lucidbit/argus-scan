@@ -43,7 +43,7 @@ The first applicable row determines urgency. A high threat severity can coincide
 | Another high or critical check, or `AUTH-FAIL`, `ACCOUNT-ABUSE`, `API-HARVEST`, `BULK-DOWNLOAD`, `EXFIL-VOLUME`, `SEQ-ENUM` or `PAGINATION-SCRAPE` | Medium |
 | Remaining behavior, including a large response or a high rate alone | Low |
 
-For example, an edge 200 with response bytes on a matched request can produce high severity and medium priority when the origin status is unknown. Neither rating establishes access. Visits sort by descending priority, severity, check count and matched requests, then by time, IP, application and observation point. `ARTEX-UA` appears after other checks and does not count toward the ranking tie-breaker. Rotation groups use their shared behavior for severity and priority. Blocking every contributing request at the edge without origin responses lowers group priority to low while retaining the original severity.
+For example, an edge 200 with response bytes on a matched request can produce high severity and medium priority when the origin status is unknown. Neither rating establishes access. Visits sort by descending priority, severity, [known-exploit](#known-exploits) outcome (a likely success, then a possible success), check count and matched requests, then by time, IP, application and observation point. `ARTEX-UA` appears after other checks and does not count toward the ranking tie-breaker. Rotation groups use their shared behavior for severity and priority. Blocking every contributing request at the edge without origin responses lowers group priority to low while retaining the original severity.
 
 ## Input layouts
 
