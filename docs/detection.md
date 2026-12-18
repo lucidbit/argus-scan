@@ -132,7 +132,7 @@ The signature was tested against 11 public exploits and their WAF-bypass modes, 
 | Result | Evidence |
 |---|---|
 | Exploit attempt | A VB or C# compiler breakout in the path. A breakout in the query together with a traversal, a cookieless token or VB statements. VB statements such as `Shared Sub New` together with `/.../`, `/.. /` or `?\..`. A C# breakout whose line break the log lost, together with `/.../` |
-| Probe | Two of these: a noncanonical dot segment, a cookieless session token such as `/(X(A))/`, `?\..`, a WinSxS path, a double quotation mark in the path, a path of at least 150 characters. A breakout alone in the query. A breakout whose line break the log replaced with a question mark |
+| Probe | A noncanonical dot segment, a cookieless session token such as `/(X(A))/`, `?\..` and a WinSxS path, two of them together. A breakout alone at the start of a query value. A breakout whose line break the log replaced with a question mark |
 
 A 200 from IIS is a likely success and a 500 a possible one. In the lab, every exploit request that IIS answered with 200 had compiled and run its code. A 500 came both from command payloads that ran and from 400 attempts of one exploit that never compiled. A 404 usually means the targeted WinSxS page does not exist on that build. HTTP.sys rejects some variants with 400 before the site logs them. Include the HTTPERR logs (`C:\Windows\System32\LogFiles\HTTPERR`) in the scan.
 
