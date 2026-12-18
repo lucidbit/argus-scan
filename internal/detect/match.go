@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lucidbit/argus-scan/internal/exploits"
 	"github.com/lucidbit/argus-scan/internal/frameworks"
 	"github.com/lucidbit/argus-scan/internal/prefilter"
 	"github.com/lucidbit/argus-scan/internal/safe"
@@ -98,8 +99,9 @@ func accountRequest(r *Request) bool {
 }
 
 type matches struct {
-	kinds []string
-	signs []*frameworks.Sign
+	kinds    []string
+	signs    []*frameworks.Sign
+	exploits []exploits.Hit
 }
 
 type agentMatches struct {
@@ -109,14 +111,23 @@ type agentMatches struct {
 }
 
 type Engine struct {
-	catalog frameworks.Catalog
-	agents  map[string]agentMatches
-	targets map[string]matches
-	headers map[string][]string
+	catalog  frameworks.Catalog
+	exploits exploits.Catalog
+	agents   map[string]agentMatches
+	targets  map[string]matches
+	headers  map[string][]string
 }
 
 func New(c frameworks.Catalog) *Engine {
 	return &Engine{catalog: c, agents: map[string]agentMatches{}, targets: map[string]matches{}, headers: map[string][]string{}}
+}
+
+// WithExploits names known exploits in request targets. An exploit-level
+// hit also counts as a request match of the existing "exploit" kind.
+func (e *Engine) WithExploits(c exploits.Catalog) *Engine {
+	e.exploits = c
+	clear(e.targets)
+	return e
 }
 
 // Very long fields bypass caches. Each cache has a fixed entry ceiling.
@@ -186,6 +197,12 @@ func (e *Engine) matchTarget(r *Request) matches {
 			m.kinds = addKind(m.kinds, rule.kind)
 		}
 	}
+	m.exploits = e.exploits.Match(r.Path, r.Query)
+	for _, h := range m.exploits {
+		if h.Level == exploits.Exploit {
+			m.kinds = addKind(m.kinds, "exploit")
+		}
+	}
 	remember(e.targets, uri, m)
 	return m
 }
@@ -211,6 +228,7 @@ type event struct {
 	*Request
 	client                        Client
 	kinds                         []string
+	exploits                      []exploits.Hit
 	artex                         *frameworks.ARTEXMarker
 	function                      string
 	tool, browsing, abuse, marker bool
@@ -233,7 +251,7 @@ func (e *Engine) annotate(reqs []Request, collectExamples bool) ([]event, []*mar
 		a := e.agent(r.Client())
 		m := e.matchTarget(r)
 		ev := &events[i]
-		*ev = event{Request: r, client: a.client, artex: a.artex, kinds: m.kinds[:len(m.kinds):len(m.kinds)]}
+		*ev = event{Request: r, client: a.client, artex: a.artex, kinds: m.kinds[:len(m.kinds):len(m.kinds)], exploits: m.exploits}
 		for _, kind := range e.matchHeaders(r) {
 			ev.kinds = addKind(ev.kinds, kind)
 		}

@@ -44,8 +44,10 @@ type findingRow struct {
 		Responses map[string]int `json:"rotation_outcomes,omitempty"`
 		Access    string         `json:"data_access"`
 	} `json:"outcome"`
-	Evidence []citation `json:"evidence"`
-	Next     string     `json:"next_step"`
+	Evidence []citation       `json:"evidence"`
+	Exploits []triage.Exploit `json:"exploits,omitempty"`
+	Related  []triage.Related `json:"related,omitempty"`
+	Next     string           `json:"next_step"`
 }
 type citation struct {
 	Signal      string        `json:"signal"`
@@ -57,7 +59,7 @@ func findings(r *scan.Result) []findingRow {
 	rows := make([]findingRow, 0, len(r.Review.Incidents)+len(r.Review.Rotations))
 	for i := range r.Review.Incidents {
 		v := &r.Review.Incidents[i]
-		row := findingRow{ID: fmt.Sprintf("F-%04d", i+1), Application: v.Application, Point: v.Point, Attribution: v.Attribution, Next: v.Next}
+		row := findingRow{ID: fmt.Sprintf("F-%04d", i+1), Application: v.Application, Point: v.Point, Attribution: v.Attribution, Exploits: v.Exploits, Related: v.Related, Next: v.Next}
 		row.Severity = rating{v.Severity, v.SeverityReason}
 		row.Priority = rating{v.Priority, v.PriorityReason}
 		row.Observed.Clients = []string{v.IP}
@@ -96,6 +98,8 @@ var page string
 
 var htmlReport = template.Must(template.New("report").Funcs(template.FuncMap{
 	"attackLabel": attackLabel,
+	"exploit":     exploitLabel,
+	"quoteAll":    quoteAll,
 	"observed":    observation,
 	"plural":      plural,
 	"clients":     func(values []string) string { return strings.Join(values, ", ") },
@@ -154,7 +158,7 @@ func CSV(w io.Writer, r *scan.Result, table string) error {
 		return out.Error()
 	case "findings":
 		write("id", "priority", "reason", "application", "clients", "start", "end", "requests", "next_step", "severity", "severity_reason",
-			"association", "framework", "agent_confidence", "attribution_reason")
+			"association", "framework", "agent_confidence", "attribution_reason", "exploits")
 	case "evidence":
 		write("id", "rule", "reason", "source", "line", "offset", "time", "precision", "peer", "client", "observation_point", "method", "target", "outcome", "status", "edge_action", "edge_status", "origin_status", "request_id", "joined_edge", "joined_origin", "user_agent_from", "referer_from", "user_agent")
 	case "endpoints":
@@ -173,8 +177,12 @@ func CSV(w io.Writer, r *scan.Result, table string) error {
 	for _, v := range findings(r) {
 		start, end := v.Observed.Start.Format(time.RFC3339Nano), v.Observed.End.Format(time.RFC3339Nano)
 		if table == "findings" {
+			var named []string
+			for _, x := range v.Exploits {
+				named = append(named, exploitLabel(x))
+			}
 			write(v.ID, v.Priority.Level, v.Priority.Reason, v.Application, strings.Join(v.Observed.Clients, ", "), start, end, strconv.Itoa(v.Observed.Requests), v.Next, v.Severity.Level, v.Severity.Reason,
-				v.Association, v.Framework, v.AgentConfidence, v.AttributionReason)
+				v.Association, v.Framework, v.AgentConfidence, v.AttributionReason, strings.Join(named, "; "))
 			continue
 		}
 		seen := map[[2]int]bool{}

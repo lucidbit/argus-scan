@@ -22,6 +22,7 @@ func frameSample() logs.Request {
 		Status: 502, OriginStatus: 403, Size: 1 << 40, Referer: "example", Agent: "browser", User: "sample-user",
 		File: "a.log", Host: "example.org", Point: "cloudfront", Forwarded: "2001:db8::10", DurationMS: 18,
 		Scope: "1\x00cloudfront|example.org", Line: 789, FileNumber: 1, InputOrder: 10003, SourceBytes: 340,
+		Headers: "x-cmd: whoami\n", Win32Status: 2148734208,
 	}
 }
 

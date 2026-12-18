@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lucidbit/argus-scan/internal/detect"
+	"github.com/lucidbit/argus-scan/internal/exploits"
 	"github.com/lucidbit/argus-scan/internal/frameworks"
 	"github.com/lucidbit/argus-scan/internal/logs"
 	"github.com/lucidbit/argus-scan/internal/safe"
@@ -64,7 +65,11 @@ func analyze(ctx context.Context, files []logs.Input, stdin io.Reader, progress 
 	if err != nil {
 		return nil, err
 	}
-	engine := detect.New(catalog)
+	signatures, err := exploits.Load()
+	if err != nil {
+		return nil, err
+	}
+	engine := detect.New(catalog).WithExploits(signatures)
 	s := sorter{limits: limits}
 	defer func() {
 		if cleanupErr := s.cleanup(); cleanupErr != nil {

@@ -15,7 +15,7 @@ import (
 	"github.com/lucidbit/argus-scan/internal/triage"
 )
 
-const Version = "0.6.1"
+const Version = "0.7.0"
 
 // An empty collection is an array or object. A missing decision, measurement
 // or exposure assessment is null. Keep these distinct for downstream tools.

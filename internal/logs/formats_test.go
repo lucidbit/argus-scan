@@ -37,6 +37,90 @@ func TestIISColumnsAndFileBoundaries(t *testing.T) {
 	}
 }
 
+// IIS logs non-ASCII stem characters unescaped. Unicode spaces and line
+// separators belong to the value: only ASCII spaces and tabs separate columns.
+func TestIISUnicodeSpacesStayInTheStem(t *testing.T) {
+	var p Parser
+	p.Parse("#Software: Microsoft Internet Information Services 10.0")
+	p.Parse("#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(User-Agent) cs(Referer) sc-status sc-substatus sc-win32-status time-taken")
+	for _, sep := range []string{"\u2028", "\u2029", "\u0085", "\u00a0", "\u3000", "\u1680", "\u200a"} {
+		stem := "/(X(A))/:\u201d,1)" + sep + "x/.../Windows/default.aspx/"
+		r, f := p.Parse("2026-12-10 08:01:00 10.0.0.5 GET " + stem + ` \..\..?x 443 - 192.0.2.11 Mozilla/5.0 - 500 0 0 210`)
+		if f != "iis-w3c" || r.IP != "192.0.2.11" || r.Status != 500 || r.Query != `\..\..?x` || !strings.Contains(r.Path, "default.aspx") {
+			t.Errorf("%U: %q %+v", []rune(sep)[0], f, r)
+		}
+	}
+	r, f := p.Parse("2026-12-10 08:01:01\t10.0.0.5 GET /a - 443 - 192.0.2.11 Mozilla/5.0 - 200 0 0 1")
+	if f != "iis-w3c" || r.Path != "/a" || r.Status != 200 {
+		t.Fatalf("tab separator: %q %+v", f, r)
+	}
+}
+
+// An ANSI-encoded IIS log replaces characters outside its code page with a
+// question mark. The stem keeps it and the query column stays separate.
+func TestIISStemQuestionMarkIsNotAQuery(t *testing.T) {
+	var p Parser
+	p.Parse("#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(User-Agent) cs(Referer) sc-status sc-substatus sc-win32-status time-taken")
+	r, f := p.Parse("2026-12-08 01:00:01 198.51.100.20 GET /k_\x94,1)?x/.../default.aspx/ \\..\\..?x 80 - 192.0.2.33 fx - 500 0 0 1")
+	if f != "iis-w3c" || r.Path != "/k_\x94,1)?x/.../default.aspx/" || r.Query != `\..\..?x` || r.Status != 500 {
+		t.Fatalf("%q %+v", f, r)
+	}
+	r, f = p.Parse("2026-12-08 01:00:02 198.51.100.20 GET /k?.txt - 80 - 192.0.2.33 fx - 404 0 2 1")
+	if f != "iis-w3c" || r.Path != "/k?.txt" || r.Query != "" || r.URI() != "/k?.txt" {
+		t.Fatalf("%q %+v", f, r)
+	}
+}
+
+// IIS can drop cs-method from a site log. The record keeps its target, the
+// method stays unknown and coverage counts a missing core field.
+func TestIISWithoutMethodColumn(t *testing.T) {
+	var p Parser
+	p.Parse("#Software: Microsoft Internet Information Services 10.0")
+	if _, f := p.Parse("#Fields: date time c-ip cs-uri-query cs-uri-stem sc-status X-Forwarded-For"); f != "header" {
+		t.Fatal(f)
+	}
+	r, f := p.Parse("2026-12-08 02:00:00 198.51.100.40 a=%22,1)%0a /x.txt 404 203.0.113.99")
+	if f != "iis-w3c" || r.Method != "" || r.URI() != "/x.txt?a=%22,1)%0a" || r.Status != 404 || r.IP != "198.51.100.40" {
+		t.Fatalf("%q %+v", f, r)
+	}
+	if _, f = p.Parse("2026-12-08 02:00:01 198.51.100.40 - x.txt 404 -"); f != "" {
+		t.Fatal("relative stem accepted")
+	}
+	// A layout that logs the method still rejects a row without one.
+	p.Parse("#Fields: date time c-ip cs-method cs-uri-stem sc-status")
+	if _, f = p.Parse("2026-12-08 02:00:02 198.51.100.40 - /x.txt 404"); f != "" {
+		t.Fatal("missing method accepted")
+	}
+	// HTTP.sys and CloudFront logs always carry the method.
+	if _, f = p.Parse("#Fields: date time c-ip c-port s-ip s-port cs-version cs-uri sc-status s-reason s-queuename"); f != "" {
+		t.Fatal("HTTPERR header without method accepted")
+	}
+}
+
+// IIS 8.5 custom fields can log request headers. Cookies stay out.
+func TestIISCustomHeaderFields(t *testing.T) {
+	var p Parser
+	p.Parse("#Software: Microsoft Internet Information Services 10.0")
+	p.Parse("#Fields: date time c-ip cs-method cs-uri-stem cs-uri-query sc-status cs(User-Agent) cs(Cookie) X-Forwarded-For X-Cmd cs(X-C) cs(Empty)")
+	r, f := p.Parse("2026-12-18 10:39:08 192.0.2.7 GET /x - 200 Mozilla/5.0 sid=secret 203.0.113.9 cmd+/c+whoami whoami - ")
+	if f != "iis-w3c" || r.Headers != "x-cmd: cmd /c whoami\nx-c: whoami\n" {
+		t.Fatalf("%q %q", f, r.Headers)
+	}
+	if r.Win32Status != 0 {
+		t.Errorf("win32 status without a column: %d", r.Win32Status)
+	}
+	p.Parse("#Fields: date time c-ip cs-method cs-uri-stem sc-status sc-substatus sc-win32-status")
+	if w, f := p.Parse("2026-12-18 14:55:01 192.0.2.7 GET /x 400 0 2148734208"); f != "iis-w3c" || w.Win32Status != 2148734208 || w.Status != 400 {
+		t.Errorf("win32 status: %q %+v", f, w)
+	}
+	if v, ok := r.Header("X-CMD"); !ok || v != "cmd /c whoami" {
+		t.Errorf("lookup %q %v", v, ok)
+	}
+	if _, ok := r.Header("cookie"); ok || strings.Contains(r.Headers, "secret") {
+		t.Error("cookie kept")
+	}
+}
+
 func TestStructuredFieldMeanings(t *testing.T) {
 	var p Parser
 	for _, tc := range []struct {

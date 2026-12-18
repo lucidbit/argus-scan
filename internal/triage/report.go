@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lucidbit/argus-scan/internal/detect"
+	"github.com/lucidbit/argus-scan/internal/exploits"
 	"github.com/lucidbit/argus-scan/internal/logs"
 	"github.com/lucidbit/argus-scan/internal/safe"
 )
@@ -53,6 +54,7 @@ type Record struct {
 	Outcome      string                  `json:"outcome"`
 	Status       *int                    `json:"status"`
 	OriginStatus int                     `json:"origin_status,omitempty"`
+	Win32Status  int64                   `json:"win32_status,omitempty"`
 	Size         *int64                  `json:"size"`
 	Duration     int64                   `json:"duration_ms,omitempty"`
 
@@ -70,7 +72,7 @@ func Evidence(r *logs.Request) Record {
 		EdgeAction: strings.Clone(r.EdgeAction), Edge: r.Edge, LinkedOrigin: r.LinkedOrigin,
 		IP: field(r.IP, 100), Where: field(r.File, 512) + ":" + strconv.Itoa(r.Line),
 		Time: r.Time, Method: field(r.Method, 20), URI: field(r.URI(), 256),
-		Outcome: outcome(r), OriginStatus: r.Origin(), Duration: r.DurationMS,
+		Outcome: outcome(r), OriginStatus: r.Origin(), Win32Status: r.Win32Status, Duration: r.DurationMS,
 	}
 	if r.Status >= 0 {
 		s := r.Status
@@ -113,6 +115,8 @@ type Incident struct {
 	Responses       map[string]int `json:"matched_outcomes"`
 	Bytes           int64          `json:"observed_2xx_bytes"`
 	Checks          []Check        `json:"checks"`
+	Exploits        []Exploit      `json:"exploits,omitempty"`
+	Related         []Related      `json:"related,omitempty"`
 	Next            string         `json:"next_step"`
 }
 
@@ -153,9 +157,25 @@ func (v *Incident) rankedChecks() int {
 	return n
 }
 
+// exploitOutcome orders visits with equal ratings: a likely exploit success
+// before a possible one, before none.
+func (v *Incident) exploitOutcome() int {
+	outcome := 0
+	for _, x := range v.Exploits {
+		switch {
+		case x.LikelySuccess > 0:
+			return 2
+		case x.PossibleSuccess > 0:
+			outcome = 1
+		}
+	}
+	return outcome
+}
+
 func rank(a, b Incident) int {
 	return cmp.Or(cmp.Compare(priority(b.Priority), priority(a.Priority)),
 		cmp.Compare(priority(b.Severity), priority(a.Severity)),
+		cmp.Compare(b.exploitOutcome(), a.exploitOutcome()),
 		cmp.Compare(b.rankedChecks(), a.rankedChecks()), cmp.Compare(b.Matched, a.Matched),
 		a.First.Compare(b.First), strings.Compare(a.IP, b.IP), strings.Compare(a.Application, b.Application), strings.Compare(a.Point, b.Point))
 }
@@ -185,6 +205,9 @@ type Options struct {
 }
 
 type Analyzer struct {
+	// finished keeps exploit visits at IIS observation points, to link the
+	// HTTP.sys and IIS visits of one client. Bounded.
+	finished map[string][]Incident
 	labels   map[string]bool
 	pathInfo map[string]pathInfo
 	options  Options
@@ -236,8 +259,15 @@ func (a *Analyzer) FinishAssessedVisit(assessment *detect.Visit) *Incident {
 	for _, check := range v.rules {
 		item.Checks = append(item.Checks, check)
 	}
+	// A named exploit leads the checks of its level.
+	named := func(c Check) int {
+		if v.namedExploit(c.ID) {
+			return 1
+		}
+		return 0
+	}
 	slices.SortFunc(item.Checks, func(x, y Check) int {
-		return cmp.Or(cmp.Compare(priority(y.Priority), priority(x.Priority)), x.Evidence.Time.Compare(y.Evidence.Time), strings.Compare(x.ID, y.ID))
+		return cmp.Or(cmp.Compare(priority(y.Priority), priority(x.Priority)), cmp.Compare(named(y), named(x)), x.Evidence.Time.Compare(y.Evidence.Time), strings.Compare(x.ID, y.ID))
 	})
 	// Keep the original primary rule even when the marker arrived first.
 	if v.artex != nil {
@@ -262,6 +292,19 @@ func (a *Analyzer) FinishAssessedVisit(assessment *detect.Visit) *Incident {
 	} else if item.Responses["catch-all"] > 0 {
 		item.Next = "Compare the response with the site's default page before inferring access."
 	}
+	if item.Exploits = v.exploitSummary(); len(item.Exploits) > 0 {
+		item.Next = v.exploits[item.Exploits[0].Check].hit.Signature.Next
+		for _, x := range item.Exploits {
+			if x.Level == exploits.Exploit {
+				item.Next = v.exploits[x.Check].hit.Signature.Next
+				break
+			}
+		}
+		if headers := v.unloggedHeaders(); len(headers) > 0 {
+			item.Next += " Log the request header " + strings.Join(headers, ", ") + " with an IIS custom field to record later commands."
+		}
+		a.linkFinished(item)
+	}
 	item.Attribution = assessment.Attribution(item.Matched)
 	a.report.Total++
 	a.report.Severities[item.Severity]++
@@ -278,6 +321,28 @@ func (a *Analyzer) FinishAssessedVisit(assessment *detect.Visit) *Incident {
 	return item
 }
 
+// linkFinished links a visit to earlier visits by the same client at the
+// other IIS observation point. The event stream can only link backwards.
+func (a *Analyzer) linkFinished(item *Incident) {
+	if sameServer[item.Point] == "" {
+		return
+	}
+	gap := time.Duration(a.options.Config.VisitGapMinutes) * time.Minute
+	key := relatedKey(item)
+	for i := range a.finished[key] {
+		if related(item, &a.finished[key][i], gap) {
+			link(item, &a.finished[key][i])
+		}
+	}
+	if a.finished == nil {
+		a.finished = map[string][]Incident{}
+	}
+	if len(a.finished) < 1<<16 && len(a.finished[key]) < 8 {
+		a.finished[key] = append(a.finished[key], Incident{IP: item.IP, Application: item.Application, Point: item.Point,
+			First: item.First, Last: item.Last, Requests: item.Requests, Exploits: item.Exploits})
+	}
+}
+
 func (a *Analyzer) Report() Report {
 	a.FinishVisit()
 	if a.baseline.PageLimit {
@@ -289,6 +354,23 @@ func (a *Analyzer) Report() Report {
 	if len(a.items) > 0 {
 		slices.SortFunc(a.items, rank)
 		a.report.Incidents = a.items
+		// A retained visit also links forward to the later visits.
+		gap := time.Duration(a.options.Config.VisitGapMinutes) * time.Minute
+		byKey := map[string][]int{}
+		for i := range a.items {
+			if v := &a.items[i]; len(v.Exploits) > 0 && sameServer[v.Point] != "" {
+				byKey[relatedKey(v)] = append(byKey[relatedKey(v)], i)
+			}
+		}
+		for _, list := range byKey {
+			for _, i := range list {
+				for _, j := range list {
+					if related(&a.items[i], &a.items[j], gap) {
+						link(&a.items[i], &a.items[j])
+					}
+				}
+			}
+		}
 	}
 	if !a.options.Stream {
 		a.report.Omitted = a.report.Total - len(a.items)

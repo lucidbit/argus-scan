@@ -309,13 +309,23 @@ func fromFields(m fields) (Request, bool) {
 		if method != "" && !strings.EqualFold(r.Method, method) || target != "" && r.URI() != target {
 			return r, false
 		}
+	} else if _, logged := m["cs-method"]; !logged && m.get("cs-uri-stem") != "" && strings.HasPrefix(m["cs-uri-stem"], "/") {
+		// A W3C site log without the method column. The method stays
+		// unknown and coverage counts the record as incomplete.
+		r.Path = safe.Printable(m["cs-uri-stem"])
 	} else {
 		if !methodName.MatchString(method) || target == "" {
 			return r, false
 		}
 		r.Method, r.Path, r.Query = splitRequest(method + " " + safe.Printable(target))
+		// W3C logs the query in cs-uri-query, so cs-uri-stem is a path even
+		// when it contains a question mark. An ANSI-encoded IIS log writes one
+		// for each character its code page lacks, such as U+2028.
+		if stem := m.get("cs-uri-stem"); stem == target && r.Method != "" && strings.HasPrefix(stem, "/") {
+			r.Path, r.Query = safe.Printable(stem), ""
+		}
 	}
-	if r.Method == "" || r.Path == "" {
+	if _, logged := m["cs-method"]; logged && r.Method == "" || r.Path == "" {
 		return r, false
 	}
 	if q := m.get("cs-uri-query", "query_string", "args", "query"); r.Query == "" {
@@ -344,6 +354,9 @@ func fromFields(m fields) (Request, bool) {
 		observed = -1
 	}
 	r.Status, r.OriginStatus = observed, upstream
+	if v, err := strconv.ParseInt(m.get("sc-win32-status"), 10, 64); err == nil && v > 0 && v <= 1<<32 {
+		r.Win32Status = v
+	}
 	r.Size, ok = number(m.get("sc-bytes", "body_bytes_sent", "bytes_sent", "size", "bytes", "response_size", "EdgeResponseBytes", "DownstreamContentSize", "http.response.body.bytes"), -1)
 	if !ok {
 		return r, false
