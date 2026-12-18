@@ -101,6 +101,7 @@ func build() error {
 
 func archive(path, binary, executable, sbom string) error {
 	const artexEvidence = "internal/frameworks/catalog/artex/evidence.json"
+	const exploitCatalog, nemesiis = "internal/exploits/catalog/README.md", "internal/exploits/catalog/nemesiis/signature.json"
 	out, err := os.Create(path)
 	if err != nil {
 		return err
@@ -114,6 +115,7 @@ func archive(path, binary, executable, sbom string) error {
 		{"docs/header.png", "docs/header.png", 0644}, {"docs/argus-demo.svg", "docs/argus-demo.svg", 0644},
 		{"docs/usage.md", "docs/usage.md", 0644}, {"docs/detection.md", "docs/detection.md", 0644},
 		{"docs/indicators.md", "docs/indicators.md", 0644}, {artexEvidence, artexEvidence, 0644},
+		{exploitCatalog, exploitCatalog, 0644}, {nemesiis, nemesiis, 0644},
 		{"CONTRIBUTING.md", "CONTRIBUTING.md", 0644},
 	} {
 		h := &zip.FileHeader{Name: file.to, Method: zip.Deflate}

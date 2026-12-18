@@ -240,9 +240,12 @@ func confidenceColor(v *detect.Visit) string {
 }
 
 // exploitLabel names a known exploit with its request counts, such as
-// "NemesIIS exploit attempt · CVE-2026-142748 (3 requests, 1 possible success)".
+// "NemesIIS exploit attempt · CVE-2026-142748 (3 requests, 1 likely success)".
 func exploitLabel(x triage.Exploit) string {
 	counts := plural(x.Requests, "request")
+	if x.LikelySuccess > 0 {
+		counts += ", " + strconv.Itoa(x.LikelySuccess) + " likely success"
+	}
 	if x.PossibleSuccess > 0 {
 		counts += ", " + strconv.Itoa(x.PossibleSuccess) + " possible success"
 	}

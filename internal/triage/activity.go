@@ -561,7 +561,7 @@ func (v *activity) investigationPriority(routine string) (string, string) {
 	case v.strongestSuccess() != nil:
 		x := v.strongestSuccess()
 		item.PhaseEvidence = &x.evidence
-		reason := "A " + x.hit.Label() + " received " + strconv.Itoa(x.status) + " from the origin. " + x.hit.Signature.SuccessNote + " Verify on the server."
+		reason := "A " + x.hit.Label() + " received " + strconv.Itoa(x.status) + " from the origin, a " + x.outcome + " success. " + x.hit.Signature.SuccessNote + " Verify on the server."
 		if x.hit.Level == exploits.Probe {
 			reason = "A " + x.hit.Label() + " received " + strconv.Itoa(x.status) + " from the origin, so the server may be vulnerable. Verify the patch level."
 		}
