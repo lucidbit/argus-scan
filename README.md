@@ -12,24 +12,22 @@ It also flags repeated login failures, requests for sensitive files, bulk downlo
 
 Argus runs as a single executable on Linux, macOS, and Windows. See the [installation guide](docs/usage.md#installation) for prebuilt ZIPs.
 
-With Go 1.22 or newer, build Argus and scan the synthetic log from the repository root.
+With Go 1.22 or newer, build Argus and scan the synthetic logs from the repository root.
 
 ```sh
 go build -trimpath -o argus ./cmd/argus
-./argus tests/fixtures/access.log -o review
+./argus tests/fixtures -o review
 ```
 
-Argus exits with code `2` because the sample contains suspicious activity.
+Argus exits with code `2` because the samples contain suspicious activity.
 
-Open **`review/report.html`** in your browser. The first two visits are labeled **Suspected ARTEX attack** and **Suspected AI-agent attack**. Expand **Review supporting records** to see the requests behind each finding.
+Open **`review/report.html`** in your browser. The first visit, from the IIS sample, is a **NemesIIS exploit attempt** (CVE-2026-142748) with a likely success and the command `whoami`. The next two are labeled **Suspected ARTEX attack** and **Suspected AI-agent attack**. Expand **Review supporting records** to see the requests behind each finding.
 
-To see a known exploit, scan the synthetic IIS sample with `./argus tests/fixtures/iis.log -o review-iis`. Argus names one visit a **NemesIIS exploit attempt** (CVE-2026-142748) with a likely success and the command `whoami`, and leaves the browser visit alone.
-
-![Argus shows “Suspected ARTEX attack” and “Suspected AI-agent attack” with confidence levels and reasons, then opens the supporting records for the second visit. It then scans an IIS log and names a NemesIIS exploit attempt that likely succeeded and ran whoami.](docs/argus-demo.svg)
+![Argus lists a NemesIIS exploit attempt that likely succeeded, then a “Suspected ARTEX attack” with its confidence level and reasons, and opens the supporting records for the ARTEX visit.](docs/argus-demo.svg)
 
 ### How to read a finding
 
-- **[Attack attribution](docs/detection.md#attack-attribution)** estimates whether an AI agent generated the requests. In the first visit, Argus recognized an ARTEX probe sequence and found 16 requests that matched attack patterns.
+- **[Attack attribution](docs/detection.md#attack-attribution)** estimates whether an AI agent generated the requests. In the second visit, Argus recognized an ARTEX probe sequence and found 16 requests that matched attack patterns.
 - **Threat severity** describes how suspicious the activity looks. Argus rates this visit **high** because a possible command injection attempt received an HTTP `200` response with a body.
 - **Investigation priority** tells you how urgently to follow up. Here it’s **medium** because the log lacks the origin server’s response. Check the application logs to verify what happened.
 
