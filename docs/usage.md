@@ -154,7 +154,7 @@ Disk merges open up to 32 runs at once. Activity counters continue across 8 MiB 
 
 ## Upgrading
 
-- **From 0.6.1** — Visits with a [known exploit](detection.md#known-exploits) get a named check, such as `NEMESIIS`, in place of `REQUEST-EXPLOIT`, and an `exploits` field in JSON and the event stream. `findings.csv` appends an `exploits` column. IIS records that contain Unicode spaces or an ANSI question mark in `cs-uri-stem`, and IIS site logs without `cs-method`, are no longer skipped, so coverage and counts can rise on the same logs. Request headers logged as IIS custom fields are read.
+- **From 0.6.1** — Visits with a [known exploit](detection.md#known-exploits) get a named check, such as `NEMESIIS`, in place of `REQUEST-EXPLOIT`, and `exploits` and `related` fields in JSON and the event stream. IIS evidence adds `win32_status`. `findings.csv` appends an `exploits` column. IIS records that contain Unicode spaces or an ANSI question mark in `cs-uri-stem`, and IIS site logs without `cs-method`, are no longer skipped, so coverage and counts can rise on the same logs. Request headers logged as IIS custom fields are read.
 - **From 0.6.0** — No changes to detection or output. The Go module path is now `github.com/lucidbit/argus-scan`, and the Windows install note is new.
 - **From 0.5.1** — Build this checkout for default ARTEX checks, `--events`, `--config`, and [updated priorities](detection.md#investigation-priority). Serious behavior such as bulk collection can warrant medium priority on its own.
 - **From 0.4** — `scan` and `hunt` remain aliases. Handle exit codes `2` and `4`, use a recognized suffix for single files, and read CSV columns by name to accommodate new evidence fields.
