@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lucidbit/argus-scan/internal/exploits"
 	"github.com/lucidbit/argus-scan/internal/frameworks"
 	"github.com/lucidbit/argus-scan/internal/logs"
 	"github.com/lucidbit/argus-scan/internal/safe"
@@ -53,7 +54,7 @@ func (e *Engine) Inspect(reqs []Request, expanded bool) (*Visit, *Probe, []Obser
 	observed := make([]Observation, len(events))
 	matched := 0
 	for i, r := range events {
-		observed[i] = Observation{Kinds: r.kinds, Family: r.client.Family, ClientType: r.client.Kind, Account: r.function, Marker: r.marker, ARTEX: r.artex}
+		observed[i] = Observation{Kinds: r.kinds, Family: r.client.Family, ClientType: r.client.Kind, Account: r.function, Marker: r.marker, ARTEX: r.artex, Exploits: r.exploits}
 		if len(r.kinds) > 0 {
 			matched++
 		}
@@ -70,6 +71,7 @@ type Observation struct {
 	Family, ClientType, Account string
 	Marker                      bool
 	ARTEX                       *frameworks.ARTEXMarker
+	Exploits                    []exploits.Hit
 }
 
 // The agent model uses a visit-level account feature. It is not an

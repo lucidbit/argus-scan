@@ -20,6 +20,7 @@ b,.day{display:inline-block;background:#e4eef9;color:#194c74;border-radius:.32em
 .ratings p{font-size:.92rem;clear:both;margin:.35rem 0 0}
 article>strong{font-size:1.05rem}
 .attribution{background:#ece9ff;color:#49388a}
+.exploit{background:#ffe3dc;color:#862d1e}
 @media print{body{background:#fff}article{break-inside:avoid}}
 </style></head>
 <body><header><div>ARGUS &nbsp; <small>{{.Version}} · OFFLINE REVIEW{{if .Share}} · AGGREGATES ONLY{{end}}</small></div></header>
@@ -54,6 +55,7 @@ article>strong{font-size:1.05rem}
 {{range .Rows}}<article>
 <strong>{{.ID}} · {{clients .Observed.Clients}}</strong> {{.Application}} {{.Point}}
 {{if .AgentConfidence}}<p><b class="attribution">{{attackLabel .Attribution}}</b> <small>{{.AgentConfidence}} confidence in agent activity</small><br>{{.AttributionReason}}</p>{{end}}
+{{range .Exploits}}<p><b class="exploit">{{exploit .}}</b></p>{{end}}
 {{range .Evidence}}{{if eq .Signal "ARTEX-UA"}}<p><b>ARTEX-UA · {{.Record.UserAgent}}</b> {{.Description}}</p>{{end}}{{end}}
 <p><small>{{utc .Observed.Start}} to {{utc .Observed.End}} · {{plural .Observed.Requests "request"}}</small></p>
 {{if .Outcome.Responses}}<p>Recorded outcomes{{range $outcome, $count := .Outcome.Responses}} · {{$count}} {{$outcome}}{{end}} · {{.Outcome.Blocked}} blocked at the edge · {{.Outcome.Origin}} with origin responses</p>{{end}}

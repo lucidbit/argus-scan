@@ -3,6 +3,7 @@ package report
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -11,6 +12,7 @@ import (
 	"github.com/lucidbit/argus-scan/internal/detect"
 	"github.com/lucidbit/argus-scan/internal/frameworks"
 	"github.com/lucidbit/argus-scan/internal/safe"
+	"github.com/lucidbit/argus-scan/internal/triage"
 )
 
 const (
@@ -235,6 +237,16 @@ func confidenceColor(v *detect.Visit) string {
 		return red
 	}
 	return yellow
+}
+
+// exploitLabel names a known exploit with its request counts, such as
+// "NemesIIS exploit attempt · CVE-2026-142748 (3 requests, 1 possible success)".
+func exploitLabel(x triage.Exploit) string {
+	counts := plural(x.Requests, "request")
+	if x.PossibleSuccess > 0 {
+		counts += ", " + strconv.Itoa(x.PossibleSuccess) + " possible success"
+	}
+	return x.Label() + " (" + counts + ")"
 }
 
 func attackLabel(a detect.Attribution) string {

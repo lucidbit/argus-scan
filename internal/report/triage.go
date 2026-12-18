@@ -259,6 +259,9 @@ func (p *printer) triage(r *scan.Result, details bool) {
 				p.paragraph(item.AttributionReason, "")
 			}
 		}
+		for _, x := range item.Exploits {
+			p.add(wrap(exploitLabel(x), "      ", "      ", width, true)...)
+		}
 		p.ratings(item.Severity, item.Priority)
 		if details {
 			if item.SeverityReason != item.PriorityReason {

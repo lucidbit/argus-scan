@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lucidbit/argus-scan/internal/detect"
+	"github.com/lucidbit/argus-scan/internal/exploits"
 	"github.com/lucidbit/argus-scan/internal/logs"
 	"github.com/lucidbit/argus-scan/internal/safe"
 )
@@ -113,6 +114,7 @@ type Incident struct {
 	Responses       map[string]int `json:"matched_outcomes"`
 	Bytes           int64          `json:"observed_2xx_bytes"`
 	Checks          []Check        `json:"checks"`
+	Exploits        []Exploit      `json:"exploits,omitempty"`
 	Next            string         `json:"next_step"`
 }
 
@@ -236,8 +238,15 @@ func (a *Analyzer) FinishAssessedVisit(assessment *detect.Visit) *Incident {
 	for _, check := range v.rules {
 		item.Checks = append(item.Checks, check)
 	}
+	// A named exploit leads the checks of its level.
+	named := func(c Check) int {
+		if v.namedExploit(c.ID) {
+			return 1
+		}
+		return 0
+	}
 	slices.SortFunc(item.Checks, func(x, y Check) int {
-		return cmp.Or(cmp.Compare(priority(y.Priority), priority(x.Priority)), x.Evidence.Time.Compare(y.Evidence.Time), strings.Compare(x.ID, y.ID))
+		return cmp.Or(cmp.Compare(priority(y.Priority), priority(x.Priority)), cmp.Compare(named(y), named(x)), x.Evidence.Time.Compare(y.Evidence.Time), strings.Compare(x.ID, y.ID))
 	})
 	// Keep the original primary rule even when the marker arrived first.
 	if v.artex != nil {
@@ -261,6 +270,15 @@ func (a *Analyzer) FinishAssessedVisit(assessment *detect.Visit) *Incident {
 		item.Next = "Check application and storage audit logs for the response contents and access decision. HTTP status alone cannot confirm disclosure."
 	} else if item.Responses["catch-all"] > 0 {
 		item.Next = "Compare the response with the site's default page before inferring access."
+	}
+	if item.Exploits = v.exploitSummary(); len(item.Exploits) > 0 {
+		item.Next = v.exploits[item.Exploits[0].Check].hit.Signature.Next
+		for _, x := range item.Exploits {
+			if x.Level == exploits.Exploit {
+				item.Next = v.exploits[x.Check].hit.Signature.Next
+				break
+			}
+		}
 	}
 	item.Attribution = assessment.Attribution(item.Matched)
 	a.report.Total++

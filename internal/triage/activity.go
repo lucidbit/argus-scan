@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lucidbit/argus-scan/internal/detect"
+	"github.com/lucidbit/argus-scan/internal/exploits"
 	"github.com/lucidbit/argus-scan/internal/frameworks"
 	"github.com/lucidbit/argus-scan/internal/logs"
 	"github.com/lucidbit/argus-scan/internal/safe"
@@ -23,6 +24,8 @@ type activity struct {
 	incident                                        Incident
 	artex                                           *Check
 	artexStrength                                   int
+	exploits                                        map[string]*exploitState
+	exploitOrder                                    []string
 	rules                                           map[string]Check
 	limited                                         bool
 	rate, errors, failed, manyFailed, misses, send  ticks
@@ -432,6 +435,9 @@ func (a *Analyzer) signals(v *activity, r *logs.Request, o detect.Observation, i
 		v.artex = &Check{ID: ARTEXUA, Priority: low, Reason: reason, Evidence: e}
 		v.artexStrength = m.Strength
 	}
+	for _, h := range o.Exploits {
+		a.exploit(v, r, h)
+	}
 	if o.ClientType == "attack-tool" {
 		v.check("SCANNER-LABEL", low, "The User-Agent names a scanning tool. Clients can claim arbitrary names. Check authorized assessment schedules.", r, nil)
 	}
@@ -513,8 +519,14 @@ func (a *Analyzer) signals(v *activity, r *logs.Request, o detect.Observation, i
 			level = medium
 		}
 	}
+	// A named exploit check replaces the generic known-exploit check for
+	// the request it explains.
+	named := slices.ContainsFunc(o.Exploits, func(h exploits.Hit) bool { return h.Level == exploits.Exploit })
 	for _, kind := range o.Kinds {
 		v.attackKinds.add(kind, 3)
+		if kind == "exploit" && named {
+			continue
+		}
 		v.check("REQUEST-"+strings.ToUpper(kind), level, "Request pattern matched "+kind+". "+response, r, nil)
 		if kind == "sqli" && r.DurationMS > 0 {
 			if m := delay.FindStringSubmatch(safe.Decode(uri, true)); m != nil {
@@ -546,6 +558,14 @@ func (v *activity) investigationPriority(routine string) (string, string) {
 		return low, "Every request was blocked at the edge."
 	case len(v.rules) == 0 && v.artex != nil:
 		return low, "Only the client label matched. Check the authorized test schedule."
+	case v.strongestSuccess() != nil:
+		x := v.strongestSuccess()
+		item.PhaseEvidence = &x.evidence
+		reason := "A " + x.hit.Label() + " received " + strconv.Itoa(x.status) + " from the origin. " + x.hit.Signature.SuccessNote + " Verify on the server."
+		if x.hit.Level == exploits.Probe {
+			reason = "A " + x.hit.Label() + " received " + strconv.Itoa(x.status) + " from the origin, so the server may be vulnerable. Verify the patch level."
+		}
+		return high, reason
 	case item.PhaseEvidence != nil:
 		return high, "An authentication or matching request received a non-default 2xx or 3xx origin response. Verify the application outcome."
 	case v.phase:
@@ -598,6 +618,7 @@ func (v *activity) finish() {
 		}
 		v.rules[name] = Check{name, level, why, *example, prior}
 	}
+	v.exploitChecks()
 	if v.lastJS != nil && v.assets < 5 {
 		put("JS-HARVEST", medium, "Thirty distinct JavaScript files returned 2xx with fewer than five supporting image or style requests.", v.lastJS, nil)
 	}
