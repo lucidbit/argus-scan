@@ -261,6 +261,14 @@ func (p *printer) triage(r *scan.Result, details bool) {
 		}
 		for _, x := range item.Exploits {
 			p.add(wrap(exploitLabel(x), "      ", "      ", width, true)...)
+			if len(x.Commands) > 0 {
+				p.add(wrap("Commands: "+quoteAll(x.Commands), "      ", "        ", width, true)...)
+			}
+		}
+		for _, rel := range item.Related {
+			for _, x := range rel.Exploits {
+				p.add(wrap("Same client at "+rel.Point+": "+exploitLabel(x), "      ", "        ", width, true)...)
+			}
 		}
 		p.ratings(item.Severity, item.Priority)
 		if details {

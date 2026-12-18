@@ -46,6 +46,7 @@ type findingRow struct {
 	} `json:"outcome"`
 	Evidence []citation       `json:"evidence"`
 	Exploits []triage.Exploit `json:"exploits,omitempty"`
+	Related  []triage.Related `json:"related,omitempty"`
 	Next     string           `json:"next_step"`
 }
 type citation struct {
@@ -58,7 +59,7 @@ func findings(r *scan.Result) []findingRow {
 	rows := make([]findingRow, 0, len(r.Review.Incidents)+len(r.Review.Rotations))
 	for i := range r.Review.Incidents {
 		v := &r.Review.Incidents[i]
-		row := findingRow{ID: fmt.Sprintf("F-%04d", i+1), Application: v.Application, Point: v.Point, Attribution: v.Attribution, Exploits: v.Exploits, Next: v.Next}
+		row := findingRow{ID: fmt.Sprintf("F-%04d", i+1), Application: v.Application, Point: v.Point, Attribution: v.Attribution, Exploits: v.Exploits, Related: v.Related, Next: v.Next}
 		row.Severity = rating{v.Severity, v.SeverityReason}
 		row.Priority = rating{v.Priority, v.PriorityReason}
 		row.Observed.Clients = []string{v.IP}
@@ -98,6 +99,7 @@ var page string
 var htmlReport = template.Must(template.New("report").Funcs(template.FuncMap{
 	"attackLabel": attackLabel,
 	"exploit":     exploitLabel,
+	"quoteAll":    quoteAll,
 	"observed":    observation,
 	"plural":      plural,
 	"clients":     func(values []string) string { return strings.Join(values, ", ") },

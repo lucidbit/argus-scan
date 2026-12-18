@@ -252,6 +252,16 @@ func exploitLabel(x triage.Exploit) string {
 	return x.Label() + " (" + counts + ")"
 }
 
+// quoteAll quotes attacker-supplied values so that spaces and separators stay
+// visible.
+func quoteAll(values []string) string {
+	out := make([]string, len(values))
+	for i, v := range values {
+		out[i] = strconv.Quote(v)
+	}
+	return strings.Join(out, ", ")
+}
+
 func attackLabel(a detect.Attribution) string {
 	switch a.Association {
 	case detect.SuspectedARTEX:

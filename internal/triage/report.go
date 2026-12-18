@@ -115,6 +115,7 @@ type Incident struct {
 	Bytes           int64          `json:"observed_2xx_bytes"`
 	Checks          []Check        `json:"checks"`
 	Exploits        []Exploit      `json:"exploits,omitempty"`
+	Related         []Related      `json:"related,omitempty"`
 	Next            string         `json:"next_step"`
 }
 
@@ -203,6 +204,9 @@ type Options struct {
 }
 
 type Analyzer struct {
+	// finished keeps exploit visits at IIS observation points, to link the
+	// HTTP.sys and IIS visits of one client. Bounded.
+	finished map[string][]Incident
 	labels   map[string]bool
 	pathInfo map[string]pathInfo
 	options  Options
@@ -295,6 +299,10 @@ func (a *Analyzer) FinishAssessedVisit(assessment *detect.Visit) *Incident {
 				break
 			}
 		}
+		if headers := v.unloggedHeaders(); len(headers) > 0 {
+			item.Next += " Log the request header " + strings.Join(headers, ", ") + " with an IIS custom field to record later commands."
+		}
+		a.linkFinished(item)
 	}
 	item.Attribution = assessment.Attribution(item.Matched)
 	a.report.Total++
@@ -312,6 +320,28 @@ func (a *Analyzer) FinishAssessedVisit(assessment *detect.Visit) *Incident {
 	return item
 }
 
+// linkFinished links a visit to earlier visits by the same client at the
+// other IIS observation point. The event stream can only link backwards.
+func (a *Analyzer) linkFinished(item *Incident) {
+	if sameServer[item.Point] == "" {
+		return
+	}
+	gap := time.Duration(a.options.Config.VisitGapMinutes) * time.Minute
+	key := relatedKey(item)
+	for i := range a.finished[key] {
+		if related(item, &a.finished[key][i], gap) {
+			link(item, &a.finished[key][i])
+		}
+	}
+	if a.finished == nil {
+		a.finished = map[string][]Incident{}
+	}
+	if len(a.finished) < 1<<16 && len(a.finished[key]) < 8 {
+		a.finished[key] = append(a.finished[key], Incident{IP: item.IP, Application: item.Application, Point: item.Point,
+			First: item.First, Last: item.Last, Requests: item.Requests, Exploits: item.Exploits})
+	}
+}
+
 func (a *Analyzer) Report() Report {
 	a.FinishVisit()
 	if a.baseline.PageLimit {
@@ -323,6 +353,23 @@ func (a *Analyzer) Report() Report {
 	if len(a.items) > 0 {
 		slices.SortFunc(a.items, rank)
 		a.report.Incidents = a.items
+		// A retained visit also links forward to the later visits.
+		gap := time.Duration(a.options.Config.VisitGapMinutes) * time.Minute
+		byKey := map[string][]int{}
+		for i := range a.items {
+			if v := &a.items[i]; len(v.Exploits) > 0 && sameServer[v.Point] != "" {
+				byKey[relatedKey(v)] = append(byKey[relatedKey(v)], i)
+			}
+		}
+		for _, list := range byKey {
+			for _, i := range list {
+				for _, j := range list {
+					if related(&a.items[i], &a.items[j], gap) {
+						link(&a.items[i], &a.items[j])
+					}
+				}
+			}
+		}
 	}
 	if !a.options.Stream {
 		a.report.Omitted = a.report.Total - len(a.items)
