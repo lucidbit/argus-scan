@@ -264,6 +264,11 @@ func (p *printer) triage(r *scan.Result, details bool) {
 			if len(x.Commands) > 0 {
 				p.add(wrap("Commands: "+quoteAll(x.Commands), "      ", "        ", width, true)...)
 			}
+			for _, in := range x.Inputs {
+				if strings.Contains(in, ": ") {
+					p.add(wrap("Reads "+in, "      ", "        ", width, true)...)
+				}
+			}
 		}
 		for _, rel := range item.Related {
 			for _, x := range rel.Exploits {

@@ -55,7 +55,7 @@ article>strong{font-size:1.05rem}
 {{range .Rows}}<article>
 <strong>{{.ID}} · {{clients .Observed.Clients}}</strong> {{.Application}} {{.Point}}
 {{if .AgentConfidence}}<p><b class="attribution">{{attackLabel .Attribution}}</b> <small>{{.AgentConfidence}} confidence in agent activity</small><br>{{.AttributionReason}}</p>{{end}}
-{{range .Exploits}}<p><b class="exploit">{{exploit .}}</b>{{if .Commands}}<br><small>Commands: {{quoteAll .Commands}}</small>{{end}}</p>{{end}}
+{{range .Exploits}}<p><b class="exploit">{{exploit .}}</b>{{if .Commands}}<br><small>Commands: {{quoteAll .Commands}}</small>{{end}}{{range .Inputs}}<br><small>Reads {{.}}</small>{{end}}</p>{{end}}
 {{range .Related}}{{$point := .Point}}{{range .Exploits}}<p><small>Same client at {{$point}}: {{exploit .}}</small></p>{{end}}{{end}}
 {{range .Evidence}}{{if eq .Signal "ARTEX-UA"}}<p><b>ARTEX-UA · {{.Record.UserAgent}}</b> {{.Description}}</p>{{end}}{{end}}
 <p><small>{{utc .Observed.Start}} to {{utc .Observed.End}} · {{plural .Observed.Requests "request"}}</small></p>
