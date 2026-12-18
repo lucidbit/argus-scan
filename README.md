@@ -23,7 +23,9 @@ Argus exits with code `2` because the sample contains suspicious activity.
 
 Open **`review/report.html`** in your browser. The first two visits are labeled **Suspected ARTEX attack** and **Suspected AI-agent attack**. Expand **Review supporting records** to see the requests behind each finding.
 
-![Argus shows “Suspected ARTEX attack” and “Suspected AI-agent attack” with confidence levels and reasons, then opens the supporting records for the second visit.](docs/argus-demo.svg)
+To see a known exploit, scan the synthetic IIS sample with `./argus tests/fixtures/iis.log -o review-iis`. Argus names one visit a **NemesIIS exploit attempt** (CVE-2026-142748) with a likely success and the command `whoami`, and leaves the browser visit alone.
+
+![Argus shows “Suspected ARTEX attack” and “Suspected AI-agent attack” with confidence levels and reasons, then opens the supporting records for the second visit. It then scans an IIS log and names a NemesIIS exploit attempt that likely succeeded and ran whoami.](docs/argus-demo.svg)
 
 ### How to read a finding
 
