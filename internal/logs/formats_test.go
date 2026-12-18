@@ -106,6 +106,13 @@ func TestIISCustomHeaderFields(t *testing.T) {
 	if f != "iis-w3c" || r.Headers != "x-cmd: cmd /c whoami\nx-c: whoami\n" {
 		t.Fatalf("%q %q", f, r.Headers)
 	}
+	if r.Win32Status != 0 {
+		t.Errorf("win32 status without a column: %d", r.Win32Status)
+	}
+	p.Parse("#Fields: date time c-ip cs-method cs-uri-stem sc-status sc-substatus sc-win32-status")
+	if w, f := p.Parse("2026-12-18 14:55:01 192.0.2.7 GET /x 400 0 2148734208"); f != "iis-w3c" || w.Win32Status != 2148734208 || w.Status != 400 {
+		t.Errorf("win32 status: %q %+v", f, w)
+	}
 	if v, ok := r.Header("X-CMD"); !ok || v != "cmd /c whoami" {
 		t.Errorf("lookup %q %v", v, ok)
 	}

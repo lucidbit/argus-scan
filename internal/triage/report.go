@@ -54,6 +54,7 @@ type Record struct {
 	Outcome      string                  `json:"outcome"`
 	Status       *int                    `json:"status"`
 	OriginStatus int                     `json:"origin_status,omitempty"`
+	Win32Status  int64                   `json:"win32_status,omitempty"`
 	Size         *int64                  `json:"size"`
 	Duration     int64                   `json:"duration_ms,omitempty"`
 
@@ -71,7 +72,7 @@ func Evidence(r *logs.Request) Record {
 		EdgeAction: strings.Clone(r.EdgeAction), Edge: r.Edge, LinkedOrigin: r.LinkedOrigin,
 		IP: field(r.IP, 100), Where: field(r.File, 512) + ":" + strconv.Itoa(r.Line),
 		Time: r.Time, Method: field(r.Method, 20), URI: field(r.URI(), 256),
-		Outcome: outcome(r), OriginStatus: r.Origin(), Duration: r.DurationMS,
+		Outcome: outcome(r), OriginStatus: r.Origin(), Win32Status: r.Win32Status, Duration: r.DurationMS,
 	}
 	if r.Status >= 0 {
 		s := r.Status

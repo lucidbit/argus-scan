@@ -568,6 +568,9 @@ func (v *activity) investigationPriority(routine string) (string, string) {
 		return high, reason
 	case item.PhaseEvidence != nil:
 		return high, "An authentication or matching request received a non-default 2xx or 3xx origin response. Verify the application outcome."
+	case v.allRejected() != nil:
+		x := v.allRejected()
+		return low, "The origin answered every " + x.hit.Signature.Name + " request as an updated server does. " + x.hit.Signature.RejectedNote + " Verify the update on the server."
 	case v.phase:
 		return medium, "No qualifying origin response was established for the authentication or matching requests."
 	case routine != "":

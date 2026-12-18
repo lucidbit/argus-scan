@@ -28,7 +28,10 @@ type Request struct {
 	Host, Point, Forwarded        string // forwarded chain as logged
 	// Headers holds request headers that an IIS custom field logged and no
 	// other field takes, one "name: value" per line, such as "x-cmd: whoami".
-	Headers      string
+	Headers string
+	// Win32Status is the IIS sc-win32-status, zero when absent. With the
+	// status it can tell how ASP.NET refused a request.
+	Win32Status  int64
 	DurationMS   int64
 	OriginStatus int    // ALB or edge log only, zero when absent
 	Scope        string // immutable application and observation point partition

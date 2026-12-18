@@ -40,7 +40,7 @@ func (w *frameWriter) write(r *logs.Request) error {
 	b := append(w.buf[:0], make([]byte, 8)...)
 	for _, n := range [...]int64{r.Time.Unix(), int64(r.Time.Nanosecond()), r.Offset, int64(r.Status),
 		r.Size, r.DurationMS, int64(r.OriginStatus), int64(r.Line), int64(r.FileNumber),
-		int64(r.InputOrder), int64(r.SourceBytes)} {
+		int64(r.InputOrder), int64(r.SourceBytes), r.Win32Status} {
 		b = binary.AppendVarint(b, n)
 	}
 	fields := textFields(r)
@@ -99,7 +99,7 @@ func readFrame(in *bufio.Reader, r *logs.Request) error {
 }
 
 func decodeFrame(data []byte, r *logs.Request) error {
-	var v [11]int64
+	var v [12]int64
 	for i := range v {
 		n, used := binary.Varint(data)
 		if used <= 0 {
@@ -108,12 +108,12 @@ func decodeFrame(data []byte, r *logs.Request) error {
 		v[i], data = n, data[used:]
 	}
 	if v[0] < -62135596800 || v[0] >= 253402300800 || v[1] < 0 || v[1] >= 1e9 ||
-		v[2] < 0 || v[7] < 0 || v[8] < 0 || v[9] < 0 || v[10] < 0 || v[10] > logs.MaxLine {
+		v[2] < 0 || v[7] < 0 || v[8] < 0 || v[9] < 0 || v[10] < 0 || v[10] > logs.MaxLine || v[11] < 0 {
 		return errFrame
 	}
 	*r = logs.Request{Time: time.Unix(v[0], v[1]).UTC(), Offset: v[2], Status: int(v[3]),
 		Size: v[4], DurationMS: v[5], OriginStatus: int(v[6]),
-		Line: int(v[7]), FileNumber: int(v[8]), InputOrder: int(v[9]), SourceBytes: int(v[10])}
+		Line: int(v[7]), FileNumber: int(v[8]), InputOrder: int(v[9]), SourceBytes: int(v[10]), Win32Status: v[11]}
 	var lengths [18]int
 	total := 0
 	for i := range lengths {

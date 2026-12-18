@@ -354,6 +354,9 @@ func fromFields(m fields) (Request, bool) {
 		observed = -1
 	}
 	r.Status, r.OriginStatus = observed, upstream
+	if v, err := strconv.ParseInt(m.get("sc-win32-status"), 10, 64); err == nil && v > 0 && v <= 1<<32 {
+		r.Win32Status = v
+	}
 	r.Size, ok = number(m.get("sc-bytes", "body_bytes_sent", "bytes_sent", "size", "bytes", "response_size", "EdgeResponseBytes", "DownstreamContentSize", "http.response.body.bytes"), -1)
 	if !ok {
 		return r, false

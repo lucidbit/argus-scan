@@ -249,6 +249,9 @@ func exploitLabel(x triage.Exploit) string {
 	if x.PossibleSuccess > 0 {
 		counts += ", " + strconv.Itoa(x.PossibleSuccess) + " possible success"
 	}
+	if x.Rejected > 0 {
+		counts += ", " + strconv.Itoa(x.Rejected) + " rejected by an updated server"
+	}
 	return x.Label() + " (" + counts + ")"
 }
 
