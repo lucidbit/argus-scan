@@ -109,6 +109,7 @@ The table describes the defaults. See [optional settings](#optional-settings) to
 | `SECRET-HUNT` | Five distinct searches containing credential-related terms | Support or compliance searches |
 | `UPLOAD-SCRIPT`, `SHELL-SERIES`, `ATTACKER-ONLY` | Server-side script in an upload directory, three numbered scripts returning 2xx, or a script body observed for only one peer with suspicious context | Deployment artifacts and incomplete log coverage |
 | `SQLI-TIME`, `IIS2BLEED-SEQ` | A recorded duration consistent with a delay marker, or an IIS short-name request followed by a 206 response in ten minutes | Latency or unrelated partial downloads |
+| Named exploit checks | The request matches a [catalog signature](#catalog), such as `CITRIX-BLEED` or `TOOLSHELL`. High severity for an exploit attempt, medium for a probe | Authorized vulnerability scans, and the application's own clients for probes on an endpoint |
 | `NEMESIIS` | The path or query matches the [NemesIIS signature](#known-exploits): a VB or C# compiler breakout, or VB statements with a noncanonical traversal, for an exploit attempt. Two weaker markers together, such as a cookieless token and `/.../`, for a probe | Authorized vulnerability scans and WAF tests send the same requests |
 | `ARTEX-UA` | A logged User-Agent matches a specific [ARTEX signature](../internal/frameworks/catalog/artex/evidence.json). Product labels require a numeric version. The shared Norma client also needs a request-pattern match on that same record. Generic name mentions alone never qualify | Authorized tests, copied labels, software using the same client or a related fork |
 | `SCANNER-LABEL` | A logged User-Agent identifies a known scanner. Low severity on its own, at any observation point | Authorized tools, borrowed or inaccurate labels |
@@ -117,11 +118,74 @@ The table describes the defaults. See [optional settings](#optional-settings) to
 
 ## Known exploits
 
-Argus names known exploits from an [embedded signature catalog](../internal/exploits/catalog/README.md). A signature reads the logged path and query after undoing what IIS, HTTP.sys, proxies and the log parser did to them: percent and `%uNNNN` encoding up to two levels deep, plus signs for spaces, Windows-1252 bytes and mojibake from ANSI logs, and fullwidth characters. Each signature lists its sources and ships the requests its tests must classify.
+Argus names known exploits from an [embedded signature catalog](../internal/exploits/catalog/README.md). A signature reads the logged method, path, query, User-Agent and Referer. It reads the target after undoing what IIS, HTTP.sys, proxies and the log parser did to it: percent and `%uNNNN` encoding up to two levels deep, plus signs for spaces, Windows-1252 bytes and mojibake from ANSI logs, and fullwidth characters. A signature can also read the target as logged, when the encoding itself is the evidence. Each signature lists its sources and ships the requests its tests must classify.
 
-A request that carries the exploit is an **exploit attempt** and gets a high-severity check named after the signature. A request that tests for the weakness, or carries an incomplete exploit, is a **probe** and gets a medium-severity check. The named check replaces `REQUEST-EXPLOIT` for that request. Other request checks, such as `REQUEST-PATH-TRAVERSAL`, still apply.
+A request that carries the exploit is an **exploit attempt** and gets a high-severity check named after the signature. A request that tests for the weakness, or carries an incomplete exploit, is a **probe** and gets a medium-severity check. Many exploits put their payload in the request body, which access logs omit. When the application's own clients use the same method and endpoint, the signature reports a probe, because the log cannot tell them apart. The named check replaces `REQUEST-EXPLOIT` for that request. Other request checks, such as `REQUEST-PATH-TRAVERSAL`, still apply.
 
-Each signature lists the origin statuses that mean an attempt **likely** or **possibly** succeeded. When the origin answered a matching request with one of them, the visit's investigation priority is high and cites that request, preferring a likely success. A probe that received such a status suggests the server is vulnerable. An edge block or an unknown origin status never counts as a success. Every exploit visit's next step names the checks to run on the server.
+Each signature lists the origin statuses that mean an attempt **likely** or **possibly** succeeded. A signature can also require a minimum logged response size for a success. When the origin answered a matching request with one of them, the visit's investigation priority is high and cites that request, preferring a likely success. A probe that received such a status suggests the server is vulnerable. An edge block or an unknown origin status never counts as a success. Every exploit visit's next step names the checks to run on the server. Except for NemesIIS, the statuses come from published write-ups and exploits, not from a lab, and each signature's `success_note` says so.
+
+A CVE in the [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) (KEV) catalog is marked `CISA KEV`, with `ransomware` when CISA knows of its use in ransomware campaigns. The marks come from an embedded snapshot of the catalog, version 2026.12.18, and do not change any rating. Argus never downloads the catalog. The [catalog guide](../internal/exploits/catalog/README.md#refreshing-the-kev-snapshot) explains how to refresh the snapshot.
+
+### Catalog
+
+| Signature | Check | CVEs | In CISA KEV | Reports |
+|---|---|---|---|---|
+| ADSelfService Plus bypass | `ADSELFSERVICE-BYPASS` | CVE-2021-40539 | Yes, 2021-11-03, ransomware | exploit |
+| Apache HTTP Server traversal | `APACHE-TRAVERSAL` | CVE-2021-41773, CVE-2021-42013 | Yes, 2021-11-03, ransomware | exploit |
+| Check Point file read | `CHECKPOINT-FILE-READ` | CVE-2024-24919 | Yes, 2024-05-30, ransomware | probe |
+| Cisco IOS XE web UI | `CISCO-IOSXE-WEBUI` | CVE-2023-20198 | Yes, 2023-10-16 | exploit and probe |
+| Citrix ADC code injection | `CITRIX-ADC-FORMSSSO` | CVE-2023-3519 | Yes, 2023-07-19, ransomware | exploit and probe |
+| Citrix ADC path traversal | `CITRIX-ADC-TRAVERSAL` | CVE-2019-19781 | Yes, 2021-11-03, ransomware | exploit and probe |
+| Citrix Bleed | `CITRIX-BLEED` | CVE-2023-4966 | Yes, 2023-10-18, ransomware | probe |
+| Confluence OGNL injection | `CONFLUENCE-OGNL` | CVE-2022-26134 | Yes, 2022-06-02, ransomware | exploit and probe |
+| Confluence restore bypass | `CONFLUENCE-RESTORE` | CVE-2023-22518 | Yes, 2023-11-07, ransomware | exploit and probe |
+| Confluence setup bypass | `CONFLUENCE-SETUP` | CVE-2023-22515 | Yes, 2023-10-05, ransomware | exploit and probe |
+| Confluence Webwork injection | `CONFLUENCE-WEBWORK` | CVE-2021-26084 | Yes, 2021-11-03, ransomware | exploit and probe |
+| Craft CMS transform injection | `CRAFT-TRANSFORM` | CVE-2025-32432 | Yes, 2026-03-20 | probe |
+| Drupalgeddon2 | `DRUPALGEDDON2` | CVE-2018-7600 | Yes, 2021-11-03, ransomware | exploit and probe |
+| Exchange ViewState | `EXCHANGE-VIEWSTATE` | CVE-2020-0688 | Yes, 2021-11-03, ransomware | exploit and probe |
+| F5 iControl REST bypass | `F5-ICONTROL-BYPASS` | CVE-2022-1388, CVE-2021-22986 | Yes, 2021-11-03, ransomware | exploit and probe |
+| F5 TMUI traversal | `F5-TMUI-TRAVERSAL` | CVE-2020-5902 | Yes, 2021-11-03, ransomware | exploit |
+| FortiOS admin API bypass | `FORTIOS-AUTH-BYPASS` | CVE-2022-40684 | Yes, 2022-10-11, ransomware | exploit and probe |
+| FortiOS SSL VPN traversal | `FORTIOS-TRAVERSAL` | CVE-2018-13379 | Yes, 2021-11-03, ransomware | exploit |
+| GeoServer eval injection | `GEOSERVER-EVAL` | CVE-2024-36401 | Yes, 2024-07-15 | exploit |
+| GoAnywhere license deserialization | `GOANYWHERE-LICENSE` | CVE-2023-0669 | Yes, 2023-02-10, ransomware | exploit and probe |
+| GoAnywhere setup bypass | `GOANYWHERE-SETUP` | CVE-2024-0204 | No | exploit and probe |
+| Ivanti Connect Secure | `IVANTI-CS-BYPASS` | CVE-2023-46805, CVE-2024-21887 | Yes, 2024-01-10, ransomware | exploit and probe |
+| Ivanti SAML SSRF | `IVANTI-SAML-SSRF` | CVE-2024-21893 | Yes, 2024-01-31, ransomware | probe |
+| Joomla API disclosure | `JOOMLA-API-LEAK` | CVE-2023-23752 | Yes, 2024-01-08 | exploit |
+| Langflow code validation | `LANGFLOW-VALIDATE` | CVE-2025-3248 | Yes, 2025-05-05, ransomware | probe |
+| MOVEit Transfer | `MOVEIT-TRANSFER` | CVE-2023-34362 | Yes, 2023-06-02, ransomware | exploit and probe |
+| NemesIIS | `NEMESIIS` | CVE-2026-142748 | Yes, 2026-12-09, ransomware | exploit and probe |
+| OFBiz authentication bypass | `OFBIZ-AUTH-BYPASS` | CVE-2023-51467, CVE-2023-49070 | No | exploit and probe |
+| Oracle EBS Configurator | `ORACLE-EBS` | CVE-2025-61882 | Yes, 2025-10-06, ransomware | exploit and probe |
+| OWASSRF | `OWASSRF` | CVE-2022-41080, CVE-2022-41082 | Yes, 2022-09-30, ransomware | exploit |
+| PAN-OS management bypass | `PANOS-MGMT-BYPASS` | CVE-2024-0012, CVE-2024-9474 | Yes, 2024-11-18, ransomware | exploit |
+| PaperCut setup bypass | `PAPERCUT-SETUP` | CVE-2023-27350 | Yes, 2023-04-21, ransomware | exploit |
+| PHP-CGI argument injection | `PHP-CGI-ARGUMENT` | CVE-2024-4577, CVE-2012-1823 | Yes, 2022-03-25, ransomware | exploit and probe |
+| PHPUnit eval-stdin | `PHPUNIT-EVAL-STDIN` | CVE-2017-9841 | Yes, 2022-02-15 | exploit and probe |
+| ProxyLogon | `PROXYLOGON` | CVE-2021-26855, CVE-2021-27065 | Yes, 2021-11-03, ransomware | exploit and probe |
+| ProxyShell or ProxyNotShell | `EXCHANGE-AUTODISCOVER-SSRF` | CVE-2021-34473, CVE-2021-34523, CVE-2021-31207, CVE-2022-41040, CVE-2022-41082 | Yes, 2021-11-03, ransomware | exploit and probe |
+| Pulse Secure file read | `PULSE-TRAVERSAL` | CVE-2019-11510 | Yes, 2021-11-03, ransomware | exploit |
+| SAP Visual Composer upload | `SAP-METADATAUPLOADER` | CVE-2025-31324 | Yes, 2025-04-29, ransomware | exploit and probe |
+| ScreenConnect setup bypass | `SCREENCONNECT-SETUP` | CVE-2024-1709 | Yes, 2024-02-22, ransomware | exploit and probe |
+| SharePoint ToolShell | `TOOLSHELL` | CVE-2025-53770, CVE-2025-49706, CVE-2025-49704 | Yes, 2025-07-20, ransomware | exploit and probe |
+| Sitecore Report.ashx | `SITECORE-REPORT` | CVE-2021-42237 | Yes, 2022-03-25, ransomware | exploit and probe |
+| Spring Cloud Gateway SpEL | `SPRING-GATEWAY-SPEL` | CVE-2022-22947 | Yes, 2022-05-16 | exploit and probe |
+| Spring4Shell | `SPRING4SHELL` | CVE-2022-22965 | Yes, 2022-04-04 | exploit and probe |
+| SysAid traversal | `SYSAID-TRAVERSAL` | CVE-2023-47246 | Yes, 2023-11-13, ransomware | exploit |
+| TeamCity JSP bypass | `TEAMCITY-JSP-BYPASS` | CVE-2024-27198 | Yes, 2024-03-07, ransomware | exploit |
+| TeamCity token bypass | `TEAMCITY-RPC2` | CVE-2023-42793 | Yes, 2023-10-04, ransomware | exploit |
+| Telerik RadAsyncUpload | `TELERIK-RAU` | CVE-2019-18935, CVE-2017-11317 | Yes, 2021-11-03, ransomware | probe |
+| vCenter OVA upload | `VCENTER-UPLOADOVA` | CVE-2021-21972 | Yes, 2021-11-03, ransomware | exploit and probe |
+| vCenter vSAN plugin | `VCENTER-VSAN` | CVE-2021-21985 | Yes, 2021-11-03, ransomware | exploit and probe |
+| WebLogic console bypass | `WEBLOGIC-CONSOLE` | CVE-2020-14882, CVE-2020-14750 | Yes, 2021-11-03 | exploit |
+| WebLogic XMLDecoder | `WEBLOGIC-XMLDECODER` | CVE-2019-2725, CVE-2017-10271 | Yes, 2022-01-10, ransomware | exploit and probe |
+| WordPress File Manager upload | `WP-FILE-MANAGER` | CVE-2020-25213 | Yes, 2021-11-03 | exploit and probe |
+| Workspace ONE template injection | `WORKSPACE-ONE-SSTI` | CVE-2022-22954 | Yes, 2022-04-14, ransomware | exploit |
+| Zimbra mboximport | `ZIMBRA-MBOXIMPORT` | CVE-2022-27925, CVE-2022-37042 | Yes, 2022-08-11, ransomware | exploit and probe |
+
+The signatures cover the requests that public exploits and advisories describe, in the forms an access log records them. Authorized scanners send the same requests. A probe on its own has low priority unless the origin answered with a success status.
 
 ### NemesIIS (CVE-2026-142748)
 
@@ -181,11 +245,11 @@ Attributed visits include `agent_confidence` (`medium` or `high`), `attribution_
 
 **Compatibility note.** Consumers of earlier pilot reports should map `AI-AGENT-ATTACK` to `TESTING-MARKER`. The check records a marker alongside matching activity. It cannot establish who generated the requests.
 
-The full JSON report always includes the draft `argus.report/v1-beta.1` projection with `provenance`, daily `coverage` and `findings`. Each visit or rotation includes the decision reason, observed clients and bounds, association, evidence and a next check. Multiple signals can cite the same underlying request. The CSVs are views of the retained evidence. Endpoints are examples, not a full URL inventory. Output is local and potentially sensitive. Rule data is embedded, unsigned and versioned with the binary. No signed update command or external enrichment is included.
+The full JSON report always includes the draft `argus.report/v1-beta.1` projection with `provenance`, daily `coverage` and `findings`. Each visit or rotation includes the decision reason, observed clients and bounds, association, evidence and a next check. Multiple signals can cite the same underlying request. The CSVs are views of the retained evidence. Endpoints are examples, not a full URL inventory. Output is local and potentially sensitive. Rule data, including the KEV snapshot, is embedded, unsigned and versioned with the binary. No signed update command or external enrichment is included.
 
 - Starting in 0.6.0, `ARTEX-UA` appears in `triage.incidents[].checks`, `findings[].evidence`, JSON Lines and the event stream. Argus keeps one example per visit, preferring an explicit assessment label, then a distinctive script or related tool, then a corroborated Norma client. The earliest observation wins ties. The `user_agent` field in that evidence record and in `evidence.csv` contains only the matched product and version or script marker. Use the cited source line to review the original header. Aggregate reports omit the evidence.
 - A joined evidence record has either `edge` or `joined_origin`. The attached observation records `supplied_user_agent` or `supplied_referer` when it supplied a missing header. The new columns in `evidence.csv` are `joined_edge`, `joined_origin`, `user_agent_from` and `referer_from`. These contain source references when applicable. The lookup table appends `origin_source_line`.
-- A visit with a known exploit has `exploits` in `findings[]`, `triage.incidents[]`, JSON Lines and the event stream. Each entry has `check`, `name`, `cves`, `level` (`exploit` or `probe`), `requests`, and `likely_success` and `possible_success`, the numbers of those requests whose origin status the signature counts as a likely or possible success. Entries can add `commands`, written into the requests, and `inputs`, the request values the injected code reads, such as `request header X-C, not in this log` or `request header X-Cmd: "net user"` when an IIS custom field logged it. Both hold attacker-supplied text. `rejected` counts requests answered as only an updated server does. Evidence records from IIS add `win32_status` when it is not zero. `related` lists visits by the same client at the other IIS observation point, each with `observation_point`, `first`, `last`, `requests` and `exploits`. `findings.csv` appends an `exploits` column, such as `NemesIIS exploit attempt · CVE-2026-142748 (13 requests, 1 likely success)`.
+- A visit with a known exploit has `exploits` in `findings[]`, `triage.incidents[]`, JSON Lines and the event stream. Each entry has `check`, `name`, `cves`, `level` (`exploit` or `probe`), `requests`, and `likely_success` and `possible_success`, the numbers of those requests whose origin status the signature counts as a likely or possible success. `known_exploited` lists the CVEs in the CISA KEV snapshot, each with `cve`, `date_added` and `ransomware`. Entries can add `commands`, written into the requests, and `inputs`, the request values the injected code reads, such as `request header X-C, not in this log` or `request header X-Cmd: "net user"` when an IIS custom field logged it. Both hold attacker-supplied text. `rejected` counts requests answered as only an updated server does. Evidence records from IIS add `win32_status` when it is not zero. `related` lists visits by the same client at the other IIS observation point, each with `observation_point`, `first`, `last`, `requests` and `exploits`. `findings.csv` appends an `exploits` column, such as `NemesIIS exploit attempt · CVE-2026-142748 · CISA KEV, ransomware (13 requests, 1 likely success)`.
 - Rotation records include `edge_blocked`, `origin_responses` and `outcomes` across all contributing requests, plus `batch_pattern` when the priority adjustment applies. The corresponding finding carries the counts and `outcome.rotation_outcomes`.
 - `findings[].severity` and `findings[].priority` each contain `level` and `reason`. The same finding ID identifies both ratings. In `findings.csv` the existing `priority` and `reason` columns describe urgency. The appended `severity` and `severity_reason` columns describe threat severity.
 - `triage.incidents[]` and `triage.possible_ip_rotation[]` have scalar `severity`, `severity_reason` and `priority`. The priority explanation is `priority_reason` for visits and `reason` for groups. The historical `checks[].priority` field keeps the raw rule level. `triage.severities` and `triage.priorities` each count all matched visits before the retention cap. Missing levels count as zero. Rotation groups are counted separately. JSON Lines includes both distributions in the summary and both ratings on each incident and rotation.

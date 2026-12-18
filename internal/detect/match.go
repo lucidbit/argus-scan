@@ -99,9 +99,8 @@ func accountRequest(r *Request) bool {
 }
 
 type matches struct {
-	kinds    []string
-	signs    []*frameworks.Sign
-	exploits []exploits.Hit
+	kinds []string
+	signs []*frameworks.Sign
 }
 
 type agentMatches struct {
@@ -112,7 +111,7 @@ type agentMatches struct {
 
 type Engine struct {
 	catalog  frameworks.Catalog
-	exploits exploits.Catalog
+	exploits *exploits.Catalog
 	agents   map[string]agentMatches
 	targets  map[string]matches
 	headers  map[string][]string
@@ -122,11 +121,10 @@ func New(c frameworks.Catalog) *Engine {
 	return &Engine{catalog: c, agents: map[string]agentMatches{}, targets: map[string]matches{}, headers: map[string][]string{}}
 }
 
-// WithExploits names known exploits in request targets. An exploit-level
-// hit also counts as a request match of the existing "exploit" kind.
-func (e *Engine) WithExploits(c exploits.Catalog) *Engine {
+// WithExploits names known exploits in requests. An exploit-level hit also
+// counts as a request match of the existing "exploit" kind.
+func (e *Engine) WithExploits(c *exploits.Catalog) *Engine {
 	e.exploits = c
-	clear(e.targets)
 	return e
 }
 
@@ -197,14 +195,15 @@ func (e *Engine) matchTarget(r *Request) matches {
 			m.kinds = addKind(m.kinds, rule.kind)
 		}
 	}
-	m.exploits = e.exploits.Match(r.Path, r.Query)
-	for _, h := range m.exploits {
-		if h.Level == exploits.Exploit {
-			m.kinds = addKind(m.kinds, "exploit")
-		}
-	}
 	remember(e.targets, uri, m)
 	return m
+}
+
+// matchExploits reads the method and client headers as well as the target,
+// so its result is not cached by target. The catalog's literal index keeps
+// requests that cannot match to one pass over their text.
+func (e *Engine) matchExploits(r *Request) []exploits.Hit {
+	return e.exploits.Match(exploits.Request{Method: r.Method, Path: r.Path, Query: r.Query, Agent: r.Agent, Referer: r.Referer})
 }
 
 func (e *Engine) matchHeaders(r *Request) []string {
@@ -251,7 +250,12 @@ func (e *Engine) annotate(reqs []Request, collectExamples bool) ([]event, []*mar
 		a := e.agent(r.Client())
 		m := e.matchTarget(r)
 		ev := &events[i]
-		*ev = event{Request: r, client: a.client, artex: a.artex, kinds: m.kinds[:len(m.kinds):len(m.kinds)], exploits: m.exploits}
+		*ev = event{Request: r, client: a.client, artex: a.artex, kinds: m.kinds[:len(m.kinds):len(m.kinds)], exploits: e.matchExploits(r)}
+		for _, h := range ev.exploits {
+			if h.Level == exploits.Exploit {
+				ev.kinds = addKind(ev.kinds, "exploit")
+			}
+		}
 		for _, kind := range e.matchHeaders(r) {
 			ev.kinds = addKind(ev.kinds, kind)
 		}
