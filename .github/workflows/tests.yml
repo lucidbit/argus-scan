@@ -1,8 +1,12 @@
 name: tests
 
+# Runs on main, on pull requests and by hand. Feature branch pushes are tested by
+# their pull request, so a commit is not tested, and reported, twice.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,7 +21,9 @@ jobs:
           - { os: ubuntu-latest, go: stable }
           - { os: windows-2022, go: stable }
           - { os: windows-2025, go: stable }
-          - { os: macos-latest, go: stable }
+          # No macOS runner: hosted macOS jobs often wait for capacity until GitHub
+          # cancels them, which fails the run. The Linux job vets the macOS build,
+          # and release-check runs each release on macOS.
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -39,6 +45,15 @@ jobs:
           test -z "$(gofmt -l cmd internal scripts)"
           go test ./...
           go vet ./...
+
+      - name: Vet the macOS build
+        if: runner.os == 'Linux' && matrix.go == 'stable'
+        env:
+          GOPROXY: "off"
+          GOTOOLCHAIN: local
+          GOOS: darwin
+          GOARCH: arm64
+        run: go vet ./...
 
       - name: Race detector
         if: runner.os == 'Linux' && matrix.go == 'stable'
