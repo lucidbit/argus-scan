@@ -61,6 +61,10 @@ Use one application per run if hostnames are missing.
   --allow FILE       list authorized addresses separately from findings
   --ioc-file FILE    match a local IP/CIDR list or dated indicator CSV
   --keyword TEXT     find a literal term in targets or client headers
+  --ip LIST          follow these addresses or networks and report any never seen
+  --ip-file FILE     the same, one address or network per line
+  --timeline         add timeline.csv to a report directory: every request of
+                     each finding and of the followed addresses
   --experimental ai-assessment    include expanded agent evidence and hints
   --strict           return code 3 on incomplete coverage or limited results
   --plain            omit the banner and terminal colours
@@ -79,7 +83,8 @@ Use -- before paths that look like commands or options.
 
 type options struct {
 	selection                                                  logs.Selection
-	experimental, bundle, events                               bool
+	experimental, bundle, events, timeline                     bool
+	ipList, ipFile                                             string
 	paths                                                      []string
 	output, watch, allow, keyword, config                      string
 	top                                                        int
@@ -89,7 +94,7 @@ type options struct {
 func valueOption(arg string) bool {
 	key, _, _ := strings.Cut(arg, "=")
 	switch key {
-	case "--config", "--memory-limit", "--allow", "--experimental", "--top", "--keyword", "--ioc-file", "--since", "--until", "--trusted-proxies", "--app", "--format":
+	case "--config", "--memory-limit", "--allow", "--experimental", "--top", "--keyword", "--ioc-file", "--since", "--until", "--trusted-proxies", "--app", "--format", "--ip", "--ip-file":
 		return true
 	}
 	return false
@@ -118,6 +123,8 @@ func parse(args []string) (options, error) {
 			o.separate = true
 		case arg == "--strict":
 			o.strict = true
+		case arg == "--timeline":
+			o.timeline = true
 		case valueOption(arg):
 			key, value, inline := strings.Cut(arg, "=")
 			if !inline && i+1 < len(args) {
@@ -156,6 +163,16 @@ func parse(args []string) (options, error) {
 				o.selection.Memory = n
 			case "--ioc-file":
 				o.watch = value
+			case "--ip":
+				if o.ipList != "" {
+					o.ipList += ","
+				}
+				o.ipList += value
+			case "--ip-file":
+				if o.ipFile != "" {
+					return o, errors.New("specify only one --ip-file")
+				}
+				o.ipFile = value
 			default:
 				if err := selectOption(&o.selection, key, value); err != nil {
 					return o, err
@@ -221,6 +238,9 @@ func parse(args []string) (options, error) {
 		if o.output != "" && !strings.EqualFold(filepath.Ext(o.output), ".jsonl") {
 			return o, errors.New("--events writes to stdout or a .jsonl file")
 		}
+	}
+	if o.timeline && (!o.bundle || o.share) {
+		return o, errors.New("--timeline writes timeline.csv into a report directory and cannot be combined with --share")
 	}
 	if len(o.paths) == 0 {
 		return o, errors.New("provide at least one log path or - for standard input")
@@ -372,6 +392,25 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		*list.dest, *list.hash = watch, digest
 		exclude(entry)
 	}
+	if o.ipList != "" {
+		w, err := scan.ParseWatch(o.ipList)
+		if err != nil {
+			return fail(err)
+		}
+		config.Watch = w
+	}
+	if o.ipFile != "" {
+		entry, w, digest, err := loadOption(o.ipFile, 1<<20, scan.ReadWatch)
+		if err != nil {
+			return fail(err)
+		}
+		config.Watch, config.Selection.IPWatchSHA = config.Watch.Merge(w), digest
+		exclude(entry)
+	}
+	config.Timeline = o.timeline
+	if config.Triage.Config != nil {
+		config.TimelineRows = config.Triage.Config.MaxTimelineRows
+	}
 	if len(files) == 0 {
 		return fail(errors.New("provide at least one log in addition to the config and address lists"))
 	}
@@ -423,6 +462,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		err = analyze(stdout)
 	}
 	status.done()
+	defer result.Close()
 	if err != nil {
 		return fail(err)
 	}

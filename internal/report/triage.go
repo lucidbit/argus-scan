@@ -54,6 +54,22 @@ func (p *printer) coverage(r *scan.Result) {
 	if s.Allowed > 0 {
 		p.row("Allowed", plural(s.Allowed, "allowlisted observation")+" excluded from detection.")
 	}
+	if len(r.Watch) > 0 {
+		var never []string
+		for _, w := range r.Watch {
+			if !w.Seen {
+				never = append(never, safe.Text(w.Indicator))
+			}
+		}
+		line := fmt.Sprintf("%d of %d followed addresses and networks seen.", len(r.Watch)-len(never), len(r.Watch))
+		if len(never) > 0 {
+			line += " Never seen: " + some(never, 10) + "."
+		}
+		p.row("Followed", line)
+	}
+	if t := r.Timeline; t != nil && t.Omitted > 0 {
+		p.row("Timeline", plural(t.Omitted, "request")+" beyond max_timeline_rows left out of timeline.csv.")
+	}
 	if s.Excluded > 0 || s.Late > 0 {
 		p.row("Selection", fmt.Sprintf("%d excluded by time or host. %d over five minutes late in their file, included in time order.", s.Excluded, s.Late))
 	}

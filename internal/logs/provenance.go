@@ -143,6 +143,7 @@ type Selection struct {
 	KeywordSHA    string         `json:"keyword_sha256,omitempty"`
 	AllowSHA      string         `json:"allow_sha256,omitempty"`
 	WatchSHA      string         `json:"watch_sha256,omitempty"`
+	IPWatchSHA    string         `json:"ip_watch_sha256,omitempty"`
 	Memory        int64          `json:"memory_limit_bytes,omitempty"`
 	Since         *time.Time     `json:"since,omitempty"`
 	Until         *time.Time     `json:"until,omitempty"`

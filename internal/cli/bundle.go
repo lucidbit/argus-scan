@@ -50,6 +50,9 @@ func bundle(ctx context.Context, path string, r *scan.Result, share bool) error 
 	if share {
 		tables = []string{"summary"}
 	}
+	if r.Timeline != nil {
+		tables = append(tables, "timeline")
+	}
 	for _, name := range tables {
 		if err := write(name+".csv", func(w io.Writer) error { return report.CSV(w, r, name) }); err != nil {
 			return err

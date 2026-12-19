@@ -27,6 +27,11 @@ type Options struct {
 	Top            int
 	Triage         triage.Options
 	OnIncident     func(*triage.Incident) error
+	// Watch follows addresses and networks. Timeline keeps every request
+	// of the findings and watched addresses, up to TimelineRows.
+	Watch        *Watch
+	Timeline     bool
+	TimelineRows int
 }
 type Result struct {
 	Allowed                                                 []triage.Record
@@ -41,6 +46,17 @@ type Result struct {
 	Addresses, Visits                                       int
 	OtherAddresses, OtherVisits, OtherRequests, WithAttacks int
 	Flagged, Hinted                                         []*detect.Visit
+	Watch                                                   []WatchStat
+	// Timeline is open until Close, when a report has written it.
+	Timeline *Timeline
+}
+
+// Close releases the temporary timeline.
+func (r *Result) Close() error {
+	if r == nil {
+		return nil
+	}
+	return r.Timeline.Close()
 }
 
 func Run(ctx context.Context, files []logs.Input, stdin io.Reader, progress logs.Progress) (*Result, error) {
@@ -124,6 +140,23 @@ func analyze(ctx context.Context, files []logs.Input, stdin io.Reader, progress 
 	}
 	o.Triage.Stream = o.OnIncident != nil
 	review := triage.New(baseline, o.Triage)
+	watch := newWatchState(o.Watch)
+	var timeline *Timeline
+	if o.Timeline {
+		n := o.TimelineRows
+		if n <= 0 {
+			n = DefaultTimelineRows
+		}
+		if timeline, err = newTimeline(n); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if err != nil {
+				timeline.Close()
+			}
+		}()
+	}
+	var watched bool
 	var probes []*detect.Probe
 	var visit []logs.Request
 	var ip, scope string
@@ -148,12 +181,42 @@ func analyze(ctx context.Context, files []logs.Input, stdin io.Reader, progress 
 		v, p, observed := engine.Inspect(visit, o.ExperimentalAI)
 		review.Add(visit, observed)
 		v.Segment = continued || more
+		// A busy visit's earlier segments are spooled before its result is
+		// known and rewound if it ends without a finding.
+		if timeline != nil && more {
+			if err := timeline.spool(visit); err != nil {
+				return err
+			}
+		}
 		if !more {
-			if item := review.FinishAssessedVisit(v); item != nil && o.OnIncident != nil {
+			item := review.FinishAssessedVisit(v)
+			if item != nil && o.OnIncident != nil {
 				if err := o.OnIncident(item); err != nil {
 					return err
 				}
 			}
+			if watch != nil {
+				watch.visit(ip, item != nil)
+			}
+			if timeline != nil {
+				var err error
+				if item != nil || watched {
+					err = timeline.spool(visit)
+				}
+				switch {
+				case err != nil:
+				case item != nil:
+					err = timeline.keep(timelineVisit{item.IP, item.Application, item.Point, item.First, watched})
+				case watched:
+					err = timeline.keep(timelineVisit{watched: true})
+				default:
+					err = timeline.drop()
+				}
+				if err != nil {
+					return err
+				}
+			}
+			watched = false
 			out.Visits++
 		} else {
 			out.Segments++
@@ -242,6 +305,9 @@ func analyze(ctx context.Context, files []logs.Input, stdin io.Reader, progress 
 			}
 		}
 		baseline.Classify(&r)
+		if watch != nil && watch.observe(&r) {
+			watched = true
+		}
 		used += n
 		visit = append(visit, r)
 		return nil
@@ -262,6 +328,10 @@ func analyze(ctx context.Context, files []logs.Input, stdin io.Reader, progress 
 		progress("Naming", "the frameworks behind "+safe.Count(out.Visits)+" visits")
 	}
 	out.Review = review.Report()
+	if watch != nil {
+		out.Watch = watch.stats
+	}
+	out.Timeline = timeline
 	if len(out.Flagged) > 0 {
 		if err := detect.Link(out.Flagged, probes); err != nil {
 			// An experimental evidence budget cannot change exit codes.

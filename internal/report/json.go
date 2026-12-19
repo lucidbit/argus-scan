@@ -27,6 +27,8 @@ type readSummary struct {
 	Segments        int              `json:"extra_analysis_segments"`
 	Omitted         int              `json:"omitted_framework_evidence"`
 	Partial         bool             `json:"partial"`
+	Watch           []scan.WatchStat `json:"watch,omitempty"`
+	Timeline        *timelineSummary `json:"timeline,omitempty"`
 	logs.Stats
 	Addresses int `json:"addresses"`
 	Visits    int `json:"visits"`
@@ -187,8 +189,18 @@ func JSON(w io.Writer, r *scan.Result) error {
 	return out.Flush()
 }
 
+type timelineSummary struct {
+	Requests int `json:"requests"`
+	Omitted  int `json:"omitted"`
+}
+
 func coverage(r *scan.Result) readSummary {
+	var timeline *timelineSummary
+	if r.Timeline != nil {
+		timeline = &timelineSummary{r.Timeline.Rows(), r.Timeline.Omitted}
+	}
 	return readSummary{AllowedExamples: r.Allowed, Selection: r.Selection, Separate: r.SeparateFiles, Correlation: r.Correlation, Stats: r.Stats, Addresses: r.Addresses, Visits: r.Visits, Segments: r.Segments, Omitted: r.Omitted,
+		Watch: r.Watch, Timeline: timeline,
 		Partial: r.Correlation.Ambiguous > 0 || r.Correlation.Unindexed > 0 || r.Stats.Incomplete() || r.Segments > 0 ||
 			len(r.Review.Limits) > 0 || r.Review.Omitted > 0 || r.Review.RotationOmitted > 0}
 }
