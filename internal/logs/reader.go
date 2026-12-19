@@ -308,15 +308,10 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 			return nil
 		}
 		fileNumber := len(stats.Files) + 1
-		var fatal error
 		parser := Parser{required: sel.Format}
 		var latest time.Time
-		err = readText(ctx, o, &remaining, func(line []byte, offset, start int64) error {
-			f.Lines++
-			if f.Lines%4096 == 0 {
-				update(offset)
-			}
-			r, format := parser.Parse(string(line))
+		pipeline := newParsePipeline(&parser, func(parsed parsedLine) error {
+			r, format := parsed.request, parsed.format
 			if format == "header" {
 				f.Headers++
 				return nil
@@ -344,7 +339,7 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 			if r.Time.After(latest) {
 				latest = r.Time
 			}
-			r.Offset = start
+			r.Offset = parsed.start
 			stats.Formats[format]++
 			if r.Client() == "-" {
 				stats.MissingAgent++
@@ -361,16 +356,24 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 			if r.Point != "" || r.Host != "" {
 				r.Scope = r.Point + "|" + r.Host
 			}
-			r.File, r.Line, r.FileNumber = name, f.Lines, fileNumber
+			r.File, r.Line, r.FileNumber = name, parsed.line, fileNumber
 			if sel.SeparateFiles {
 				r.Scope = fmt.Sprintf("%d\x00%s", r.FileNumber, r.Scope)
 			}
 			cal.observe(&r, &stats, sel.SeparateFiles)
 			f.Requests++
 			r.InputOrder = stats.Requests + f.Requests
-			fatal = accept(r)
-			return fatal
+			return accept(r)
 		})
+		err = readText(ctx, o, &remaining, func(line []byte, offset, start int64) error {
+			f.Lines++
+			if f.Lines%4096 == 0 {
+				update(offset)
+			}
+			return pipeline.add(string(line), f.Lines, start)
+		}, pipeline.flush)
+		// Every line read is handled before the file's counts are final.
+		fatal := pipeline.finish()
 		if errors.Is(err, errExpanded) {
 			return err
 		}
@@ -449,7 +452,7 @@ func readHashed(ctx context.Context, in Input, stdin io.Reader, remaining *int64
 		if o.archive != nil {
 			return errors.New("this is an archive. Name a member, such as " + safe.Text(in.Path) + MemberSeparator + "access.log")
 		}
-		return readText(ctx, o, remaining, consume)
+		return readText(ctx, o, remaining, consume, nil)
 	})
 }
 
@@ -478,8 +481,9 @@ type readCloser struct {
 func (r readCloser) Close() error { return r.close() }
 
 // readText passes the lines of an opened unit to consume with the raw
-// bytes read so far and the decompressed offset of the line.
-func readText(ctx context.Context, o *opened, remaining *int64, consume func([]byte, int64, int64) error) error {
+// bytes read so far and the decompressed offset of the line. idle, if not
+// nil, runs before a read that may block, such as on an idle pipe.
+func readText(ctx context.Context, o *opened, remaining *int64, consume func([]byte, int64, int64) error, idle func() error) error {
 	reader := o.text
 	if o.budgeted {
 		// The archive stream already counts these bytes.
@@ -495,7 +499,7 @@ func readText(ctx context.Context, o *opened, remaining *int64, consume func([]b
 		}
 	}
 	start := initial - *remaining
-	return lines(ctx, reader, remaining, func(p []byte) error {
+	return lines(ctx, reader, remaining, idle, func(p []byte) error {
 		err := consume(p, o.counted.n, start)
 		start = initial - *remaining
 		return err
@@ -504,12 +508,17 @@ func readText(ctx context.Context, o *opened, remaining *int64, consume func([]b
 
 // Drain a long physical line in bounded chunks, recording exactly one
 // skipped line. Never parse the tail as another observation.
-func lines(ctx context.Context, r *bufio.Reader, remaining *int64, consume func([]byte) error) error {
+func lines(ctx context.Context, r *bufio.Reader, remaining *int64, idle func() error, consume func([]byte) error) error {
 	var buf []byte
 	var over bool
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if idle != nil && r.Buffered() == 0 {
+			if err := idle(); err != nil {
+				return err
+			}
 		}
 		chunk, err := r.ReadSlice('\n')
 		*remaining -= int64(len(chunk))

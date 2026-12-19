@@ -4,6 +4,7 @@
 package prefilter
 
 import (
+	"math"
 	"regexp"
 	"regexp/syntax"
 	"strings"
@@ -71,6 +72,26 @@ func asciiImpossible(r *syntax.Regexp) bool {
 	return false
 }
 
+// selectivity estimates how rarely a filter admits ordinary text: longer
+// literals are rarer, and every alternative admits more. Characters other
+// than letters, digits and common URL punctuation count double.
+func selectivity(f Filter) float64 {
+	shortest := math.MaxInt
+	for _, s := range f {
+		weight := 0
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || strings.IndexByte("/.-_=&?%+:", c) >= 0 {
+				weight++
+			} else {
+				weight += 2
+			}
+		}
+		shortest = min(shortest, weight)
+	}
+	return float64(shortest) - math.Log(float64(len(f)))/math.Log(26)
+}
+
 func required(r *syntax.Regexp) Filter {
 	switch r.Op {
 	case syntax.OpLiteral:
@@ -81,31 +102,48 @@ func required(r *syntax.Regexp) Filter {
 			return never
 		}
 	case syntax.OpCharClass:
-		// The parser has already added the case-folded runes to the class.
-		for i := 0; i < len(r.Rune); i += 2 {
-			if r.Rune[i] < 0x80 {
+		// The parser has already added the case-folded runes to the class,
+		// and filters only test ASCII text, so non-ASCII runes add nothing.
+		// A class without ASCII cannot match, and a small class of ASCII
+		// characters, such as [;|`], needs one of them.
+		var f Filter
+		ascii := false
+		for i := 0; i+1 < len(r.Rune); i += 2 {
+			lo, hi := r.Rune[i], r.Rune[i+1]
+			if lo >= 0x80 {
+				continue
+			}
+			if ascii = true; hi >= 0x80 || hi-lo > 4 {
+				return nil
+			}
+			for c := lo; c <= hi; c++ {
+				if s := Fold(string(c)); s != "" && !contains(f, s) {
+					f = append(f, s)
+				}
+			}
+			if len(f) > 4 {
 				return nil
 			}
 		}
-		if len(r.Rune) > 0 {
+		if !ascii && len(r.Rune) > 0 {
 			return never
 		}
+		return f
 	case syntax.OpCapture, syntax.OpPlus, syntax.OpRepeat:
 		if r.Op != syntax.OpRepeat || r.Min > 0 {
 			return required(r.Sub[0])
 		}
 	case syntax.OpConcat:
-		// Every part is required. Choose the most selective cheap test.
+		// Every part is required. Choose the most selective test.
 		var best Filter
-		score := 0
+		score := math.Inf(-1)
 		for _, child := range r.Sub {
 			f := required(child)
 			if isNever(f) {
 				return never
 			}
 			if len(f) > 0 {
-				n := min(32, len(f[0])) * 64 / len(f)
-				if n > score {
+				if n := selectivity(f); n > score {
 					best, score = f, n
 				}
 			}
@@ -122,7 +160,11 @@ func required(r *syntax.Regexp) Filter {
 			if len(f) == 0 || len(union)+len(f) > 64 {
 				return nil
 			}
-			union = append(union, f...)
+			for _, s := range f {
+				if !contains(union, s) {
+					union = append(union, s)
+				}
+			}
 		}
 		if union == nil {
 			return never
@@ -130,4 +172,13 @@ func required(r *syntax.Regexp) Filter {
 		return union
 	}
 	return nil
+}
+
+func contains(f Filter, s string) bool {
+	for _, v := range f {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }

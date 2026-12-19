@@ -2,6 +2,7 @@ package prefilter
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -107,4 +108,21 @@ func FuzzSet(f *testing.F) {
 			}
 		}
 	})
+}
+
+// A filter prefers long literals and few alternatives, so a common short
+// literal such as "=" or "p" does not stand for a whole rule.
+func TestFilterChoice(t *testing.T) {
+	for pattern, want := range map[string]Filter{
+		`(?is)(?:^|\n)(?:cmd|exec|shell)=\s*id`:         {"cmd", "exec", "shell"},
+		`(?i)(?:[;|]|&&)\s*(?:id|ls|ping|pwd|python)\b`: {";", "|", "&&"},
+		`(?i)/\.(?:env|git/config)`:                     {"env", "git/config"},
+		`(?i)foo\d+bar`:                                 {"foo"},
+		`[a-z]x`:                                        {"x"},
+		`\sx`:                                           {"x"},
+	} {
+		if got := New(regexp.MustCompile(pattern)); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", pattern, got, want)
+		}
+	}
 }

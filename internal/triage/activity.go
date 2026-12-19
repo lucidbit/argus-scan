@@ -245,7 +245,7 @@ var document = regexp.MustCompile(`\.(?:pdf|jsonl?|csv|xlsx?|docx?|pptx?|sql|bak
 var script = regexp.MustCompile(`\.(?:php[0-9]?|aspx?|jsp|phtml|ashx|cfm)$`)
 var outbound = regexp.MustCompile(`(?:^|[/_.-])(?:send|notify|notification|mail|message|email|sms)(?:s|$|[/_.-])`)
 
-func (a *Analyzer) collection(v *activity, r *logs.Request, o detect.Observation, info pathInfo, ok bool) {
+func (a *Analyzer) collection(v *activity, r *logs.Request, o detect.Observation, info *pathInfo, ok bool) {
 	path, k, cfg := info.lower, info.key, a.options.Config
 	if body(r) && !r.CatchAll {
 		v.incident.Bytes += min(r.Size, math.MaxInt64-v.incident.Bytes)
@@ -288,7 +288,7 @@ func (a *Analyzer) collection(v *activity, r *logs.Request, o detect.Observation
 	if api && v.api.add(r.URI(), cfg.APITargets) {
 		v.threshold("API-HARVEST", medium, cfg.APITargets, "distinct API target", "returned 2xx.", r)
 	}
-	if strings.Contains(path, ".") && document.MatchString(path) && v.downloads.add(path, cfg.BulkDownloads) {
+	if info.is(isDocument) && v.downloads.add(path, cfg.BulkDownloads) {
 		v.threshold("BULK-DOWNLOAD", medium, cfg.BulkDownloads, "distinct file", "returned 2xx across documents, data files and archives.", r)
 	}
 	if strings.Contains(path, "/.git/") && v.git.add(path, 3) {
@@ -319,7 +319,7 @@ func hasSuffix(s string, values ...string) bool {
 // also contain status, refresh and logout operations.
 var loginRoute = regexp.MustCompile(`(?:(?:^|[/_.-])(?:log[-_]?in|sign[-_]?in)(?:\.(?:php[0-9]?|aspx?|ashx|jsp|do|action|json|html?|cgi))?|/(?:auth|session))/?$`)
 
-func (a *Analyzer) authentication(v *activity, r *logs.Request, o detect.Observation, info pathInfo, ok bool) {
+func (a *Analyzer) authentication(v *activity, r *logs.Request, o detect.Observation, info *pathInfo, ok bool) {
 	path, login := info.lower, info.login
 	submission := login && r.Method == "POST"
 	v.routine.observe(r, o, path, login, v.incident.Requests)
@@ -421,7 +421,7 @@ var delay = regexp.MustCompile(`(?i)(?:sleep\(\s*|delay\s+['"]?0{1,2}:0{1,2}:)([
 var shortName = regexp.MustCompile(`(?i)~[1-9](?:\.|[/\*]|$)`)
 var numberedUpload = regexp.MustCompile(`(?i)/(?:upload[s]?|temp|tmp|files)/.*\.(?:jsp|aspx?|phtml|php[0-9]?|ashx|phar)$`)
 
-func (a *Analyzer) signals(v *activity, r *logs.Request, o detect.Observation, info pathInfo, uri string, ok bool) {
+func (a *Analyzer) signals(v *activity, r *logs.Request, o detect.Observation, info *pathInfo, uri string, ok bool) {
 	path := info.lower
 	// A shared client needs independent evidence on this very request.
 	// Another client may be using the same address during the visit.
@@ -458,24 +458,24 @@ func (a *Analyzer) signals(v *activity, r *logs.Request, o detect.Observation, i
 	if status == 206 && v.lastShort != nil && v.lastShort.Where != r.Where() && r.Time.Sub(v.lastShort.Time) <= 10*time.Minute && r.Point == "iis" {
 		v.check("IIS2BLEED-SEQ", high, "IIS recorded a short-name request and then a partial response. Check the server logs for context.", r, v.lastShort)
 	}
-	for _, token := range taskIDs(r) {
+	for _, token := range a.taskIDs(r) {
 		context := marker || attack || taskContext.MatchString(path)
 		if v.tasks.add(token, 2) || context {
 			v.check("INTENT-IDS", medium, "Task-like marker with testing context or multiple distinct task numbers.", r, nil)
 		}
 		a.rotation.add(r, "SHARED-INTENT", token, 0, context)
 	}
-	if strings.Contains(path, ".") && script.MatchString(path) {
+	if info.is(isScript) {
 		series := scriptSeries.FindStringSubmatch(path)
 		if series != nil {
-			a.rotation.add(r, "SHARED-SCRIPT", r.Path, 0, ok && (attack || numberedUpload.MatchString(path) || marker))
+			a.rotation.add(r, "SHARED-SCRIPT", r.Path, 0, ok && (attack || info.is(isUpload) || marker))
 			if s := v.route(id(series[1] + "#" + series[2])); ok && s != nil && s.scripts.add(path, 3) {
 				v.check("SHELL-SERIES", high, "Three numbered server-side scripts with a common stem returned 2xx. Check deployment history.", r, nil)
 			}
 		}
 		if ok && body(r) {
 			b := a.baseline.routes[routeKey{id(r.Scope), id(r.Path)}]
-			upload := numberedUpload.MatchString(path)
+			upload := info.is(isUpload)
 			if b.only(id(r.IP)) && (attack || series != nil && r.Query != "" || upload) {
 				v.check("ATTACKER-ONLY", high, "A script with unusual request context returned a body only to this address in the supplied logs.", r, nil)
 			}
@@ -491,7 +491,7 @@ func (a *Analyzer) signals(v *activity, r *logs.Request, o detect.Observation, i
 			}
 		}
 	}
-	if strings.Contains(path, ".") && numberedUpload.MatchString(path) {
+	if info.is(isUpload) {
 		level := medium
 		if ok && r.Query != "" {
 			level = high
@@ -677,9 +677,31 @@ type pathInfo struct {
 	recon bool
 	login bool
 	api   bool
+	// Path facts that only some requests need, evaluated on first use.
+	known, facts uint8
 }
 
-func (a *Analyzer) describe(raw string) pathInfo {
+// Lazily evaluated path facts. Each pattern needs a file extension.
+const (
+	isDocument uint8 = 1 << iota
+	isScript
+	isUpload
+)
+
+var factPatterns = map[uint8]*regexp.Regexp{isDocument: document, isScript: script, isUpload: numberedUpload}
+
+// is reports a path fact, testing its pattern once per distinct path.
+func (p *pathInfo) is(fact uint8) bool {
+	if p.known&fact == 0 {
+		p.known |= fact
+		if strings.Contains(p.lower, ".") && factPatterns[fact].MatchString(p.lower) {
+			p.facts |= fact
+		}
+	}
+	return p.facts&fact != 0
+}
+
+func (a *Analyzer) describe(raw string) *pathInfo {
 	if info, ok := a.pathInfo[raw]; ok {
 		return info
 	}
@@ -698,10 +720,10 @@ func (a *Analyzer) describe(raw string) pathInfo {
 	login := loginRoute.MatchString(path) || slices.Contains(cfg.LoginPaths, path)
 	api := strings.Contains(path, "/api/") || strings.Contains(path, "/rest/") || strings.HasPrefix(path, "/v1/") || strings.HasPrefix(path, "/v2/") ||
 		slices.ContainsFunc(cfg.APIPrefixes, func(prefix string) bool { return strings.HasPrefix(path, prefix) })
-	info := pathInfo{id(raw), path, reconPath, login, api}
+	info := &pathInfo{key: id(raw), lower: path, recon: reconPath, login: login, api: api}
 	if cache {
 		if a.pathInfo == nil {
-			a.pathInfo = make(map[string]pathInfo)
+			a.pathInfo = make(map[string]*pathInfo)
 		}
 		if len(a.pathInfo) >= 4096 {
 			clear(a.pathInfo)

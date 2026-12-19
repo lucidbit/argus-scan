@@ -3,16 +3,24 @@
 package triage
 
 import (
-	"crypto/sha256"
+	"encoding/binary"
+	"hash/maphash"
 	"strings"
 
 	"github.com/lucidbit/argus-scan/internal/logs"
 )
 
 // A digest avoids keeping a reference to a potentially megabyte-long line.
+// Keys only compare for equality within one process, so two 64-bit hashes
+// with random seeds suffice: a client cannot predict the seeds to make
+// distinct values collide, and 128 bits make an accidental collision
+// negligible.
 type key [16]byte
 
-var emptyID = digest("")
+var (
+	seeds   = [2]maphash.Seed{maphash.MakeSeed(), maphash.MakeSeed()}
+	emptyID = digest("")
+)
 
 func id(s string) key {
 	if s == "" {
@@ -20,9 +28,12 @@ func id(s string) key {
 	}
 	return digest(s)
 }
+
 func digest(s string) key {
-	d := sha256.Sum256([]byte(s))
-	return key(d[:16])
+	var k key
+	binary.LittleEndian.PutUint64(k[:8], maphash.String(seeds[0], s))
+	binary.LittleEndian.PutUint64(k[8:], maphash.String(seeds[1], s))
+	return k
 }
 
 type pageKey struct {

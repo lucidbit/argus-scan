@@ -74,7 +74,39 @@ var (
 	tokenChars  = regexp.MustCompile(`^[\w.~+/=:-]{8,}$`)
 	secretValue = regexp.MustCompile(`\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+|\b(?:glpat-|ghp_|gho_|github_pat_|xox[abp]-|sk-|AKIA|ASIA|AIza)[\w-]{8,}`)
 	param       = regexp.MustCompile(`[?&][^=&#?"\s]+=([^&#"\s]*)`)
+	// Every secretValue match contains one of these literals. Testing for
+	// them first skips the expression on ordinary text.
+	secretLiterals = []string{"eyJ", "glpat-", "ghp_", "gho_", "github_pat_", "xox", "sk-", "AKIA", "ASIA", "AIza"}
 )
+
+// maySecret reports whether s contains one of secretLiterals, in one pass.
+func maySecret(s string) bool {
+	for i := 0; i+3 <= len(s); i++ {
+		switch t := s[i:]; s[i] {
+		case 'e':
+			if strings.HasPrefix(t, "eyJ") {
+				return true
+			}
+		case 'g':
+			if strings.HasPrefix(t, "glpat-") || strings.HasPrefix(t, "ghp_") || strings.HasPrefix(t, "gho_") || strings.HasPrefix(t, "github_pat_") {
+				return true
+			}
+		case 'x':
+			if strings.HasPrefix(t, "xox") {
+				return true
+			}
+		case 's':
+			if strings.HasPrefix(t, "sk-") {
+				return true
+			}
+		case 'A':
+			if strings.HasPrefix(t, "AKIA") || strings.HasPrefix(t, "ASIA") || strings.HasPrefix(t, "AIza") {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 func Token(name, value string) bool {
 	return secretParam.MatchString(name) && tokenChars.MatchString(value)
@@ -99,11 +131,13 @@ func Redact(s string) string {
 			return pair
 		})
 	}
-	s = secretValue.ReplaceAllStringFunc(s, func(v string) string { return Limit(v, 4) + "..." })
+	if maySecret(s) {
+		s = secretValue.ReplaceAllStringFunc(s, func(v string) string { return Limit(v, 4) + "..." })
+	}
 	if strings.Contains(s, "%") {
 		// Percent-encoding can conceal a token prefix. Do not emit a
 		// decoded copy of unrelated path text or its control characters.
-		if decoded := Decode(s, false); decoded != s && secretValue.MatchString(decoded) {
+		if decoded := Decode(s, false); decoded != s && maySecret(decoded) && secretValue.MatchString(decoded) {
 			return "[redacted encoded credential]"
 		}
 	}

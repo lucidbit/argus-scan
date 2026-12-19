@@ -137,7 +137,7 @@ func TestPathCacheEvictionAndCase(t *testing.T) {
 		for i := 0; i < 4100; i++ {
 			a.describe("/route/" + strconv.Itoa(i))
 		}
-		if len(a.pathInfo) > 4096 || before != a.describe(path) {
+		if len(a.pathInfo) > 4096 || *before != *a.describe(path) {
 			t.Fatal("path facts changed on eviction")
 		}
 	}
