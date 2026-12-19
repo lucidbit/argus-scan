@@ -44,32 +44,64 @@ type Sample struct {
 	Available               map[string]int
 }
 
+// Inspect samples the first 500 lines of an input. An archive's lines are
+// those of its members in archive order.
 func Inspect(ctx context.Context, src Input, stdin io.Reader) (Sample, error) {
+	if src.Err != nil {
+		return Sample{}, src.Err
+	}
 	limit := errors.New("sample complete")
 	remaining := maxExpanded
 	s := Sample{Formats: map[string]int{}, Available: map[string]int{}}
-	var p Parser
-	err := readFile(ctx, src, stdin, &remaining, func(b []byte, _ int64) error {
-		r, format := p.Parse(string(b))
-		s.Lines++
-		switch format {
-		case "header":
-			s.Headers++
-		case "":
-			s.Skipped++
-		default:
-			s.Formats[format]++
-			for key, set := range map[string]bool{"method": r.Method != "", "target": r.Path != "", "host": r.Host != "", "peer": r.IP != "", "user_agent": r.Client() != "-", "status": r.Status > 0, "origin_status": r.Origin() > 0, "edge_action": r.EdgeAction != "", "forwarded_chain": r.Forwarded != "", "request_id": r.RequestID != ""} {
-				if set {
-					s.Available[key]++
+	sample := func(o *opened) error {
+		var p Parser
+		return readText(ctx, o, &remaining, func(b []byte, _, _ int64) error {
+			r, format := p.Parse(string(b))
+			s.Lines++
+			switch format {
+			case "header":
+				s.Headers++
+			case "":
+				s.Skipped++
+			default:
+				s.Formats[format]++
+				for key, set := range map[string]bool{"method": r.Method != "", "target": r.Path != "", "host": r.Host != "", "peer": r.IP != "", "user_agent": r.Client() != "-", "status": r.Status > 0, "origin_status": r.Origin() > 0, "edge_action": r.EdgeAction != "", "forwarded_chain": r.Forwarded != "", "request_id": r.RequestID != ""} {
+					if set {
+						s.Available[key]++
+					}
 				}
 			}
+			if s.Lines == 500 {
+				return limit
+			}
+			return nil
+		})
+	}
+	var walk func(u unit, o *opened) error
+	walk = func(u unit, o *opened) error {
+		defer o.close()
+		if o.archive == nil {
+			return sample(o)
 		}
-		if s.Lines == 500 {
-			return limit
+		list, err := members(u, o.archive)
+		if err != nil {
+			return err
+		}
+		for _, m := range list {
+			child, err := openUnit(ctx, m, &remaining, io.Discard)
+			if err != nil {
+				return err
+			}
+			if err := walk(m, child); err != nil {
+				return err
+			}
 		}
 		return nil
-	})
+	}
+	o, err := resolve(ctx, src, stdin, &remaining, io.Discard)
+	if err == nil {
+		err = walk(unit{path: src.Path, name: src.Path}, o)
+	}
 	if errors.Is(err, limit) {
 		err = nil
 	}

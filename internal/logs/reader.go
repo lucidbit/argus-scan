@@ -3,8 +3,6 @@ package logs
 import (
 	"bufio"
 	"bytes"
-	"compress/bzip2"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -13,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/lucidbit/argus-scan/internal/safe"
@@ -28,6 +27,9 @@ var errExpanded = errors.New("input exceeds 64 GiB after decompression")
 type FileStats struct {
 	Excluded int    `json:"excluded"`
 	SHA256   string `json:"sha256,omitempty"`
+	// Members counts the files of an archive, which follow it in the list
+	// with paths such as logs.zip!/access.log.
+	Members  int    `json:"members,omitempty"`
 	Headers  int    `json:"headers"`
 	Skipped  int    `json:"skipped"`
 	Path     string `json:"path"`
@@ -84,6 +86,15 @@ func Expand(paths []string) ([]Input, error) {
 			continue
 		}
 		info, err := os.Stat(p)
+		if outer, _, nested := strings.Cut(p, MemberSeparator); err != nil && nested {
+			// An archive member, read when the scan reaches it. Members of
+			// one archive are not aliases of each other.
+			if info, err := os.Stat(outer); err != nil || !info.Mode().IsRegular() {
+				return nil, fmt.Errorf("cannot open %s: %s is not a readable file", p, outer)
+			}
+			files = append(files, Input{Path: p})
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("cannot open %s: %w", p, err)
 		}
@@ -156,24 +167,22 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 			basePaths[base] = input.Path
 		}
 	}
-	for fileIndex, input := range files {
+	var visit func(u unit) error
+	visit = func(u unit) error {
 		if err := ctx.Err(); err != nil {
-			return stats, err
+			return err
 		}
-		name := filepath.Base(input.Path)
-		if input.Path == "-" {
-			name = "<stdin>"
-		} else if basePaths[name] == "" {
-			name = input.Path
-		}
-		name = safe.Text(name)
-		f := FileStats{Path: safe.Text(input.Path)}
+		name := safe.Text(u.name)
+		f := FileStats{Path: safe.Text(u.path)}
 		update := func(offset int64) {
 			if progress == nil {
 				return
 			}
 			msg := name
-			if total > 0 && input.Path != "-" {
+			if total > 0 && u.path != "-" {
+				if u.depth > 0 {
+					offset = 0
+				}
 				percent := min(100, int(100*float64(done+offset)/float64(total)))
 				msg = fmt.Sprintf("%d%% of %s", percent, name)
 				if len(files) > 1 {
@@ -183,11 +192,41 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 			progress("Reading", fmt.Sprintf("%s, %s lines so far", msg, safe.Count(stats.Lines+f.Lines)))
 		}
 		update(0)
+		hash := sha256.New()
+		o, err := openUnit(ctx, u, &remaining, hash)
+		if errors.Is(err, errExpanded) {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			stats.Errors[f.Path] = safe.Text(err.Error())
+			stats.Files = append(stats.Files, f)
+			return nil
+		}
+		defer o.close()
+		if o.archive != nil {
+			// The archive's own entry precedes its members.
+			list, err := members(u, o.archive)
+			f.SHA256, f.Members = fmt.Sprintf("%x", hash.Sum(nil)), len(list)
+			stats.Files = append(stats.Files, f)
+			if err != nil {
+				stats.Errors[f.Path] = safe.Text(err.Error())
+				return nil
+			}
+			for _, m := range list {
+				if err := visit(m); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		fileNumber := len(stats.Files) + 1
 		var fatal error
 		parser := Parser{required: sel.Format}
 		var latest time.Time
-		hash := sha256.New()
-		err := readHashed(ctx, input, stdin, &remaining, hash, func(line []byte, offset, start int64) error {
+		err = readText(ctx, o, &remaining, func(line []byte, offset, start int64) error {
 			f.Lines++
 			if f.Lines%4096 == 0 {
 				update(offset)
@@ -237,7 +276,7 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 			if r.Point != "" || r.Host != "" {
 				r.Scope = r.Point + "|" + r.Host
 			}
-			r.File, r.Line, r.FileNumber = name, f.Lines, fileIndex+1
+			r.File, r.Line, r.FileNumber = name, f.Lines, fileNumber
 			if sel.SeparateFiles {
 				r.Scope = fmt.Sprintf("%d\x00%s", r.FileNumber, r.Scope)
 			}
@@ -248,13 +287,13 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 			return fatal
 		})
 		if errors.Is(err, errExpanded) {
-			return stats, err
+			return err
 		}
 		if fatal != nil {
-			return stats, fatal
+			return fatal
 		}
 		if ctx.Err() != nil {
-			return stats, ctx.Err()
+			return ctx.Err()
 		}
 		if err != nil {
 			stats.Errors[f.Path] = safe.Text(err.Error())
@@ -267,6 +306,41 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 		stats.Files = append(stats.Files, f)
 		stats.Requests += f.Requests
 		stats.Lines += f.Lines
+		return nil
+	}
+	for _, input := range files {
+		if input.Err != nil {
+			stats.Errors[safe.Text(input.Path)] = safe.Text(input.Err.Error())
+			stats.Files = append(stats.Files, FileStats{Path: safe.Text(input.Path)})
+			continue
+		}
+		u := inputUnit(ctx, input, stdin)
+		u.name = filepath.Base(input.Path)
+		if input.Path == "-" {
+			u.name = "<stdin>"
+		} else if basePaths[u.name] == "" {
+			u.name = input.Path
+		}
+		release := func() {}
+		if strings.Contains(input.Path, MemberSeparator) {
+			// A named member is read alone, as its own source.
+			member, done, err := findMember(ctx, input, stdin, &remaining)
+			if err != nil {
+				if errors.Is(err, errExpanded) || ctx.Err() != nil {
+					return stats, errors.Join(err, ctx.Err())
+				}
+				stats.Errors[safe.Text(input.Path)] = safe.Text(err.Error())
+				stats.Files = append(stats.Files, FileStats{Path: safe.Text(input.Path)})
+				continue
+			}
+			u, release = member, done
+			u.path, u.name = input.Path, input.Path
+		}
+		err := visit(u)
+		release()
+		if err != nil {
+			return stats, err
+		}
 		if input.Info != nil {
 			done += input.Info.Size()
 		}
@@ -284,40 +358,45 @@ func readHashed(ctx context.Context, in Input, stdin io.Reader, remaining *int64
 	if in.Err != nil {
 		return in.Err
 	}
-	src := stdin
-	if in.Path != "-" {
-		fh, err := os.Open(in.Path)
-		if err != nil {
-			return err
-		}
-		defer fh.Close()
-		src = fh
-	} else if _, ok := stdin.(*os.File); ok && ctx.Done() != nil {
-		// A blocking OS read on a pipe cannot always be interrupted by
-		// closing the descriptor. Allow cancellation to reach the sorter
-		// even while the producer is idle. Only the CLI owns real stdin.
-		reader, writer := io.Pipe()
-		defer reader.Close()
-		stop := context.AfterFunc(ctx, func() { reader.CloseWithError(ctx.Err()) })
-		defer stop()
-		go func() {
-			_, err := io.Copy(writer, stdin)
-			writer.CloseWithError(err)
-		}()
-		src = reader
+	o, err := resolve(ctx, in, stdin, remaining, digest)
+	if err != nil {
+		return err
 	}
-	counted := &countingReader{Reader: io.TeeReader(src, digest)}
-	reader := bufio.NewReaderSize(counted, 64<<10)
-	if head, _ := reader.Peek(2); bytes.Equal(head, []byte{0x1f, 0x8b}) {
-		zr, err := gzip.NewReader(reader)
-		if err != nil {
-			return err
-		}
-		defer zr.Close()
-		reader = bufio.NewReaderSize(zr, 64<<10)
-	} else if head, _ := reader.Peek(3); string(head) == "BZh" {
-		reader = bufio.NewReaderSize(bzip2.NewReader(reader), 64<<10)
+	defer o.close()
+	if o.archive != nil {
+		return errors.New("this is an archive. Name a member, such as " + safe.Text(in.Path) + MemberSeparator + "access.log")
 	}
+	return readText(ctx, o, remaining, consume)
+}
+
+// stdinReader reads standard input so that cancellation reaches it.
+func stdinReader(ctx context.Context, stdin io.Reader) io.ReadCloser {
+	if _, ok := stdin.(*os.File); !ok || ctx.Done() == nil {
+		return io.NopCloser(stdin)
+	}
+	// A blocking OS read on a pipe cannot always be interrupted by closing
+	// the descriptor. Allow cancellation to reach the sorter even while the
+	// producer is idle. Only the CLI owns real stdin.
+	reader, writer := io.Pipe()
+	stop := context.AfterFunc(ctx, func() { reader.CloseWithError(ctx.Err()) })
+	go func() {
+		_, err := io.Copy(writer, stdin)
+		writer.CloseWithError(err)
+	}()
+	return readCloser{reader, func() error { stop(); return reader.Close() }}
+}
+
+type readCloser struct {
+	io.Reader
+	close func() error
+}
+
+func (r readCloser) Close() error { return r.close() }
+
+// readText passes the lines of an opened unit to consume with the raw
+// bytes read so far and the decompressed offset of the line.
+func readText(ctx context.Context, o *opened, remaining *int64, consume func([]byte, int64, int64) error) error {
+	reader := o.text
 	initial := *remaining
 	if head, _ := reader.Peek(3); bytes.Equal(head, []byte{0xef, 0xbb, 0xbf}) {
 		reader.Discard(3)
@@ -328,7 +407,7 @@ func readHashed(ctx context.Context, in Input, stdin io.Reader, remaining *int64
 	}
 	start := initial - *remaining
 	return lines(ctx, reader, remaining, func(p []byte) error {
-		err := consume(p, counted.n, start)
+		err := consume(p, o.counted.n, start)
 		start = initial - *remaining
 		return err
 	})
