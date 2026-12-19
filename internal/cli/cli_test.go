@@ -210,7 +210,7 @@ func TestOutputProtection(t *testing.T) {
 	if readErr != nil || !json.Valid(before) {
 		t.Fatal("invalid report")
 	}
-	writeErr := save(context.Background(), output, func(w io.Writer) error { return errors.New("failed") })
+	_, writeErr := save(context.Background(), output, func(w io.Writer) error { return errors.New("failed") })
 	after, readErr := os.ReadFile(output)
 	if writeErr == nil || readErr != nil || !bytes.Equal(before, after) {
 		t.Error("failed write replaced report")
@@ -359,7 +359,7 @@ func TestReportCanceledBeforeReplacement(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	err := save(ctx, path, func(w io.Writer) error {
+	_, err := save(ctx, path, func(w io.Writer) error {
 		_, err := io.WriteString(w, "new")
 		cancel()
 		return err

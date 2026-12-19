@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lucidbit/argus-scan/internal/report"
 	"github.com/lucidbit/argus-scan/internal/scan"
@@ -22,29 +23,26 @@ func checkDestination(path string) error {
 }
 
 // Build the complete bundle privately beside its destination. No partial
-// directory becomes visible as the requested report on failure.
-func bundle(ctx context.Context, path string, r *scan.Result, share bool) error {
+// directory becomes visible as the requested report on failure. The result
+// lists the files that report.json names in provenance.outputs.
+func bundle(ctx context.Context, path string, r *scan.Result, share bool) ([]report.Output, error) {
 	stage, err := os.MkdirTemp(filepath.Dir(path), ".argus-bundle-*")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer os.RemoveAll(stage)
+	var outputs []report.Output
 	write := func(name string, render func(io.Writer) error) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return save(ctx, filepath.Join(stage, name), render)
-	}
-	if err := write("report.json", func(w io.Writer) error {
-		if share {
-			return report.Share(w, r, true)
-		}
-		return report.JSON(w, r)
-	}); err != nil {
+		out, err := save(ctx, filepath.Join(stage, name), render)
+		outputs = append(outputs, out)
 		return err
 	}
+	// The JSON follows the files it lists. SHA256SUMS covers every file.
 	if err := write("report.html", func(w io.Writer) error { return report.HTML(w, r, share) }); err != nil {
-		return err
+		return nil, err
 	}
 	tables := []string{"findings", "evidence", "endpoints", "lookups"}
 	if share {
@@ -55,16 +53,31 @@ func bundle(ctx context.Context, path string, r *scan.Result, share bool) error 
 	}
 	for _, name := range tables {
 		if err := write(name+".csv", func(w io.Writer) error { return report.CSV(w, r, name) }); err != nil {
-			return err
+			return nil, err
+		}
+	}
+	listed := slices.Clone(outputs)
+	if err := write("report.json", func(w io.Writer) error {
+		if share {
+			return report.Share(w, r, true)
+		}
+		return report.BundleJSON(w, r, listed)
+	}); err != nil {
+		return nil, err
+	}
+	// An aggregate report stays free of digests.
+	if !share {
+		if err := write("SHA256SUMS", sums(outputs...)); err != nil {
+			return nil, err
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	if err := checkDestination(path); err != nil {
-		return err
+		return nil, err
 	}
-	return os.Rename(stage, path)
+	return listed, os.Rename(stage, path)
 }
 
 func passesSelfTest(r *scan.Result) bool {

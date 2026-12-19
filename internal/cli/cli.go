@@ -3,6 +3,8 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -277,25 +279,63 @@ func checkOutput(path string, files []logs.Input, stdin io.Reader) error {
 }
 
 // Create the report privately and replace the directory entry only after
-// rendering and closing succeed. Never truncate a log through an alias.
-func save(ctx context.Context, path string, render func(io.Writer) error) error {
+// rendering and closing succeed. Never truncate a log through an alias. The
+// digest covers exactly the bytes written.
+func save(ctx context.Context, path string, render func(io.Writer) error) (report.Output, error) {
+	out := report.Output{Name: filepath.Base(path)}
 	file, err := os.CreateTemp(filepath.Dir(path), ".argus-report-*")
 	if err != nil {
-		return err
+		return out, err
 	}
 	defer os.Remove(file.Name())
-	err = render(file)
+	digest := sha256.New()
+	counted := &countingWriter{w: io.MultiWriter(file, digest)}
+	err = render(counted)
 	closeErr := file.Close()
 	if err != nil {
-		return err
+		return out, err
 	}
 	if closeErr != nil {
-		return closeErr
+		return out, closeErr
 	}
 	if err := ctx.Err(); err != nil {
+		return out, err
+	}
+	out.SHA256, out.Bytes = hex.EncodeToString(digest.Sum(nil)), counted.n
+	return out, os.Rename(file.Name(), path)
+}
+
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// sums writes digests in the format sha256sum -c reads.
+func sums(outputs ...report.Output) func(io.Writer) error {
+	return func(w io.Writer) error {
+		for _, o := range outputs {
+			if _, err := fmt.Fprintf(w, "%s  %s\n", o.SHA256, o.Name); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// sidecar records a single report's digest beside it, as NAME.sha256.
+func sidecar(ctx context.Context, protected []logs.Input, stdin io.Reader, out report.Output, path string) error {
+	side := path + ".sha256"
+	if err := checkOutput(side, protected, stdin); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), path)
+	_, err := save(ctx, side, sums(out))
+	return err
 }
 
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -459,8 +499,12 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		return events.Finish(result)
 	}
+	var written report.Output
 	if o.events && o.output != "" {
-		err = save(ctx, o.output, analyze)
+		written, err = save(ctx, o.output, analyze)
+		if err == nil {
+			err = sidecar(ctx, protected, stdin, written, o.output)
+		}
 	} else {
 		err = analyze(stdout)
 	}
@@ -470,7 +514,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return fail(err)
 	}
 	if o.events && o.output != "" {
-		fmt.Fprintln(stderr, "argus: report written to", safe.Text(o.output))
+		fmt.Fprintln(stderr, "argus: report written to", safe.Text(o.output), "(SHA-256 "+written.SHA256+")")
 	}
 	if selftest {
 		if !passesSelfTest(result) {
@@ -481,7 +525,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 	}
 	if !o.events {
-		if err := writeReport(ctx, result, o, color, stdout, stderr); err != nil {
+		if err := writeReport(ctx, result, o, color, protected, stdin, stdout, stderr); err != nil {
 			return fail(err)
 		}
 	}
@@ -493,13 +537,17 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	return resultCode(result, o.strict)
 }
 
-func writeReport(ctx context.Context, result *scan.Result, o options, color bool, stdout, stderr io.Writer) error {
+func writeReport(ctx context.Context, result *scan.Result, o options, color bool, protected []logs.Input, stdin io.Reader, stdout, stderr io.Writer) error {
+	var listed []report.Output
 	render := func(w io.Writer) error {
 		if o.share {
 			return report.Share(w, result, o.json || o.jsonl)
 		}
 		if o.jsonl {
 			return report.JSONLines(w, result)
+		}
+		if o.json && listed != nil {
+			return report.BundleJSON(w, result, listed)
 		}
 		if o.json {
 			return report.JSON(w, result)
@@ -514,17 +562,28 @@ func writeReport(ctx context.Context, result *scan.Result, o options, color bool
 	if o.output == "" {
 		return render(stdout)
 	}
-	destination := o.output
+	destination, digest := o.output, ""
 	if o.bundle {
-		if err := bundle(ctx, o.output, result, o.share); err != nil {
+		var err error
+		if listed, err = bundle(ctx, o.output, result, o.share); err != nil {
 			return err
 		}
 		destination = filepath.Join(o.output, "report.html")
-	} else if err := save(ctx, o.output, render); err != nil {
-		return err
+	} else {
+		written, err := save(ctx, o.output, render)
+		if err != nil {
+			return err
+		}
+		// An aggregate report stays free of digests.
+		if !o.share {
+			if err := sidecar(ctx, protected, stdin, written, o.output); err != nil {
+				return err
+			}
+			digest = " (SHA-256 " + written.SHA256 + ")"
+		}
 	}
 	if !o.share {
-		fmt.Fprintln(stderr, "argus: report written to", safe.Text(destination))
+		fmt.Fprintln(stderr, "argus: report written to", safe.Text(destination)+digest)
 	}
 	if t := result.Timeline; t != nil && t.Omitted > 0 {
 		fmt.Fprintf(stderr, "argus: timeline.csv left out %s beyond max_timeline_rows\n", count(t.Omitted, "request"))
