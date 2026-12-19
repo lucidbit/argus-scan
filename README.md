@@ -42,7 +42,7 @@ Pass a file or directory for a terminal summary. Add `-o` to save HTML, JSON, an
 ./argus ./logs -o argus-report-site
 ```
 
-Argus reads Common and Combined logs, IIS, CloudFront, and JSON logs from Nginx and Caddy. You can also pass rotated logs, gzip or bzip2 files, or `-` for standard input.
+Argus reads Common and Combined logs, including syslog-wrapped lines, IIS, CloudFront, GCP and Azure load balancer logs, JSON logs from Nginx, Caddy and Traefik, ECS exports, and CSV or TSV exports with a header row. You can also pass rotated logs, gzip or bzip2 files, or `-` for standard input.
 
 Check **Coverage in UTC** for gaps and look for skipped records before relying on the results.
 

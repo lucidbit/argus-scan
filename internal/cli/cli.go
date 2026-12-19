@@ -42,6 +42,7 @@ Use --details to review the reason. Shared IPs and scripts can look similar.
   argus demo
 
 Read files, folders, rotated logs, gzip or bzip2 archives, or - for stdin.
+Syslog-wrapped lines, cloud JSON, ECS exports and headered CSV or TSV work too.
 Use one application per run if hostnames are missing.
 
   --details          show reasons, source lines and next checks
@@ -56,6 +57,7 @@ Use one application per run if hostnames are missing.
   --app HOST[,HOST]  limit analysis to these logged hosts
   --format NAME      require common, combined, iis-w3c, w3c, json, aws-alb, aws-elb,
                      cloudfront, haproxy, nginx-proxy, iis-httperr, zeek, zeek-json,
+                     gcp-http, azure-front-door, azure-app-gateway, csv, tsv,
                      iso-custom or pipe (required for headerless pipes)
   --trusted-proxies CIDRS    trust these proxies for forwarded client IPs
   --separate-files   keep unrelated applications in separate files apart

@@ -1,0 +1,187 @@
+package logs
+
+import (
+	"strings"
+	"testing"
+)
+
+const gcpLB = `{"insertId":"1x","httpRequest":{"requestMethod":"GET","requestUrl":"https://Shop.Example:443/products?id=7","requestSize":"88","status":200,"responseSize":"5120","userAgent":"Mozilla/5.0","remoteIp":"198.51.100.7","referer":"https://shop.example/","latency":"0.012500s","protocol":"HTTP/1.1"},"resource":{"type":"http_load_balancer","labels":{"backend_service_name":"web"}},"timestamp":"2026-11-10T10:00:00.123456Z","jsonPayload":{"@type":"type.googleapis.com/google.cloud.loadbalancing.type.LoadBalancerLogEntry","statusDetails":"response_sent_by_backend"}}`
+
+func TestGCPLoadBalancer(t *testing.T) {
+	var p Parser
+	r, f := p.Parse(gcpLB)
+	if f != "gcp-http" || r.Point != "gcp-lb" || !r.AtEdge() || r.Status != 200 || r.Origin() != 200 || r.IP != "198.51.100.7" ||
+		r.Host != "shop.example" || r.URI() != "/products?id=7" || r.Size != 5120 || r.Agent != "Mozilla/5.0" || r.Referer != "https://shop.example/" ||
+		r.DurationMS != 13 || r.Precision != "microsecond" || r.EdgeAction != "" {
+		t.Fatalf("%q %+v", f, r)
+	}
+	// Only the backend's own response is an origin status.
+	r, _ = p.Parse(strings.Replace(gcpLB, "response_sent_by_backend", "response_from_cache", 1))
+	if r.Origin() != 0 || r.Status != 200 {
+		t.Fatalf("cache: %+v", r)
+	}
+	r, _ = p.Parse(strings.Replace(gcpLB, `"statusDetails":"response_sent_by_backend"`, `"statusDetails":"denied_by_security_policy","enforcedSecurityPolicy":{"name":"waf","outcome":"DENY"}`, 1))
+	if r.EdgeAction != "block" || r.Origin() != 0 {
+		t.Fatalf("Cloud Armor: %+v", r)
+	}
+	r, _ = p.Parse(strings.Replace(gcpLB, `"statusDetails"`, `"enforcedSecurityPolicy":{"outcome":"ACCEPT"},"statusDetails"`, 1))
+	if r.EdgeAction != "allow" {
+		t.Fatalf("Cloud Armor accept: %+v", r)
+	}
+	// Cloud Run logs the same object without load balancer semantics.
+	r, f = p.Parse(strings.Replace(gcpLB, "http_load_balancer", "cloud_run_revision", 1))
+	if f != "gcp-http" || r.Point != "gcp" || r.AtEdge() || r.AtOrigin() || r.Origin() != 0 {
+		t.Fatalf("Cloud Run: %q %+v", f, r)
+	}
+	for _, bad := range []string{
+		strings.Replace(gcpLB, `"remoteIp":"198.51.100.7"`, `"remoteIp":"not-an-ip"`, 1),
+		strings.Replace(gcpLB, `"status":200`, `"status":2000`, 1),
+		strings.Replace(gcpLB, `"insertId":"1x",`, `"insertId":"1x","httpRequest.status":"500",`, 1),
+	} {
+		if _, f := p.Parse(bad); f != "" {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
+const frontDoor = `{"time":"2026-11-10T10:00:01.0000000Z","resourceId":"/SUBSCRIPTIONS/X/PROVIDERS/MICROSOFT.CDN/PROFILES/FD","category":"FrontDoorAccessLog","operationName":"Microsoft.Cdn/Profiles/AccessLog/Write","properties":{"trackingReference":"0TeQAZAAAAAB","httpMethod":"POST","httpVersion":"1.1.0.0","requestUri":"https://shop.example:443/login?next=%2F","hostName":"shop.example","requestBytes":"512","responseBytes":"903","userAgent":"curl/8.4.0","clientIp":"198.51.100.8","socketIp":"198.51.100.8","timeTaken":"0.051","httpStatusCode":"401","httpStatusDetails":"401","cacheStatus":"CONFIG_NOCACHE","rulesEngineMatchNames":[]}}`
+
+const appGateway = `{"timeStamp":"2026-11-10T10:00:02+00:00","resourceId":"/SUBSCRIPTIONS/X/PROVIDERS/MICROSOFT.NETWORK/APPLICATIONGATEWAYS/AG","operationName":"ApplicationGatewayAccess","category":"ApplicationGatewayAccessLog","properties":{"instanceId":"appgw_1","clientIP":"198.51.100.9","httpMethod":"GET","requestUri":"/api/items","originalRequestUriWithArgs":"/api/items?page=2","userAgent":"Mozilla/5.0","httpStatus":502,"httpVersion":"HTTP/1.1","receivedBytes":120,"sentBytes":340,"timeTaken":0.25,"host":"10.0.0.4","originalHost":"API.Example","serverRouted":"10.0.0.4:443","serverStatus":"-","transactionId":"a1b2"}}`
+
+func TestAzureAccessLogs(t *testing.T) {
+	var p Parser
+	r, f := p.Parse(frontDoor)
+	if f != "azure-front-door" || r.Point != "azure-front-door" || !r.AtEdge() || r.Origin() != 0 || r.Status != 401 || r.Method != "POST" ||
+		r.URI() != "/login?next=%2F" || r.Host != "shop.example" || r.Size != 903 || r.DurationMS != 51 || r.IDKind != "azure-front-door" || r.RequestID != "0TeQAZAAAAAB" {
+		t.Fatalf("%q %+v", f, r)
+	}
+	r, f = p.Parse(strings.Replace(frontDoor, "FrontDoorAccessLog", "AzureCdnAccessLog", 1))
+	if f != "azure-front-door" || r.Point != "azure-cdn" || !r.AtEdge() {
+		t.Fatalf("CDN: %q %+v", f, r)
+	}
+	r, f = p.Parse(appGateway)
+	if f != "azure-app-gateway" || !r.AtEdge() || r.Status != 502 || r.Origin() != 0 || r.URI() != "/api/items?page=2" || r.Host != "api.example" || r.Size != 340 || r.DurationMS != 250 {
+		t.Fatalf("%q %+v", f, r)
+	}
+	// The backend status stays separate from the gateway's.
+	r, _ = p.Parse(strings.Replace(strings.Replace(appGateway, `"serverStatus":"-"`, `"serverStatus":"200"`, 1), `"httpStatus":502`, `"httpStatus":200`, 1))
+	if r.Status != 200 || r.Origin() != 200 {
+		t.Fatalf("backend: %+v", r)
+	}
+	// Version 1 logs whole milliseconds.
+	r, _ = p.Parse(strings.Replace(appGateway, `"timeTaken":0.25`, `"timeTaken":109`, 1))
+	if r.DurationMS != 109 {
+		t.Fatalf("v1 duration: %d", r.DurationMS)
+	}
+	if _, f := p.Parse(strings.Replace(frontDoor, "FrontDoorAccessLog", "FrontDoorHealthProbeLog", 1)); f != "" {
+		t.Fatal("health probe log read as access")
+	}
+}
+
+func TestECSRecords(t *testing.T) {
+	var p Parser
+	nested := `{"@timestamp":"2026-11-10T10:00:03.5Z","source":{"ip":"198.51.100.10"},"client":{"ip":"203.0.113.1"},"http":{"request":{"method":"GET","referrer":"https://ref.example/","id":"req-1"},"response":{"status_code":404,"body":{"bytes":17}}},"url":{"path":"/wp-login.php","query":"x=1","domain":"Blog.Example"},"user_agent":{"original":"Go-http-client/1.1"},"user":{"name":"ann"},"event":{"duration":12500000}}`
+	r, f := p.Parse(nested)
+	if f != "json" || r.IP != "198.51.100.10" || r.Method != "GET" || r.URI() != "/wp-login.php?x=1" || r.Host != "blog.example" || r.Status != 404 || r.Size != 17 ||
+		r.Agent != "Go-http-client/1.1" || r.Referer != "https://ref.example/" || r.User != "ann" || r.DurationMS != 13 || r.RequestID != "req-1" || r.IDKind != "request" {
+		t.Fatalf("%q %+v", f, r)
+	}
+	// An Elasticsearch hit holds the record in _source.
+	r, f = p.Parse(`{"_index":"logs-nginx","_id":"a","_source":` + nested + `}`)
+	if f != "json" || r.IP != "198.51.100.10" || r.Status != 404 {
+		t.Fatalf("_source: %q %+v", f, r)
+	}
+	// A flattened and a nested mapping of the same key are ambiguous.
+	if _, f := p.Parse(strings.Replace(nested, `{"@timestamp"`, `{"source.ip":"192.0.2.1","@timestamp"`, 1)); f != "" {
+		t.Fatal("duplicate flattened key accepted")
+	}
+	// Caddy's nested request keeps its special form.
+	caddy := `{"ts":1762768800.5,"request":{"remote_ip":"192.0.2.3","host":"c.example","method":"GET","uri":"/x","headers":{"User-Agent":["UA"]}},"status":200,"size":3}`
+	if r, f := p.Parse(caddy); f != "json" || r.IP != "192.0.2.3" || r.Agent != "UA" || r.URI() != "/x" {
+		t.Fatalf("Caddy: %q %+v", f, r)
+	}
+	if _, f := p.Parse(`{"request.ip":"192.0.2.3"}`); f != "" {
+		t.Fatal("synthesized Caddy key accepted from input")
+	}
+	traefik := `{"ClientHost":"198.51.100.4","RequestMethod":"GET","RequestPath":"/","RequestHost":"shop.example","DownstreamStatus":200,"DownstreamContentSize":5000,"StartUTC":"2026-11-10T10:00:04Z","request_User-Agent":"Mozilla/5.0","request_Referer":"https://a.example/"}`
+	if r, f := p.Parse(traefik); f != "json" || r.Agent != "Mozilla/5.0" || r.Referer != "https://a.example/" {
+		t.Fatalf("Traefik: %q %+v", f, r)
+	}
+	deep := `{"@timestamp":"2026-11-10T10:00:03Z","a":{"b":{"c":{"d":{"e":{"source":{"ip":"1.2.3.4"}}}}}},"source":{"ip":"198.51.100.10"},"http":{"request":{"method":"GET"}},"url":{"original":"/"}}`
+	if r, f := p.Parse(deep); f != "json" || r.IP != "198.51.100.10" {
+		t.Fatalf("deep objects: %q %+v", f, r)
+	}
+}
+
+func TestSyslogWrappedRecords(t *testing.T) {
+	const combined = `198.51.100.1 - - [10/Nov/2026:10:00:00 +0000] "GET /a?b=1 HTTP/1.1" 200 5000 "-" "Mozilla/5.0"`
+	var p Parser
+	for _, prefix := range []string{
+		"Nov 10 10:00:00 web01 nginx: ",
+		"Nov  9 10:00:00 web01 nginx[812]: ",
+		"<134>Nov 10 10:00:00 web-01.example apache2: ",
+		"2026-11-10T10:00:00.123456+00:00 web01 httpd[1]: ",
+		"<190>2026-11-10T10:00:00Z web01 nginx: ",
+		"<134>1 2026-11-10T10:00:00.003Z web01 nginx 812 access - ",
+		`<134>1 2026-11-10T10:00:00Z web01 nginx - - [meta sequenceId="1"] `,
+	} {
+		r, f := p.Parse(prefix + combined)
+		if f != "combined" || r.IP != "198.51.100.1" || r.URI() != "/a?b=1" || r.Status != 200 || r.Host != "" || r.Time.Hour() != 10 {
+			t.Errorf("%q: %q %+v", prefix, f, r)
+		}
+	}
+	r, f := p.Parse("Nov 10 10:00:00 web01 nginx: shop.example " + combined)
+	if f != "combined" || r.Host != "shop.example" {
+		t.Errorf("virtual host: %q %+v", f, r)
+	}
+	r, f = p.Parse(`Nov 10 10:00:00 web01 caddy: {"ts":1762768800.5,"request":{"remote_ip":"192.0.2.3","host":"c.example","method":"GET","uri":"/x"},"status":200}`)
+	if f != "json" || r.IP != "192.0.2.3" {
+		t.Errorf("JSON in syslog: %q %+v", f, r)
+	}
+	for _, bad := range []string{"Nov 10 10:00:00 web01 nginx: worker process 812 exited", "Nov 10 10:00:00 web01 nginx " + combined, "<134>1 2026-11-10T10:00:00Z web01"} {
+		if _, f := p.Parse(bad); f != "" {
+			t.Errorf("accepted %q as %q", bad, f)
+		}
+	}
+}
+
+func TestDelimitedExports(t *testing.T) {
+	var p Parser
+	if _, f := p.Parse(`"_time","clientip","method","uri","status","bytes","useragent","Client Country"`); f != "header" {
+		t.Fatal("Splunk header")
+	}
+	for _, tc := range []struct{ line, time, uri string }{
+		{`2026-11-10T10:00:00.000+0000,198.51.100.1,GET,"/search?q=a,b",200,5000,"Mozilla/5.0 (X11, Linux)",DE`, "2026-11-10T10:00:00Z", "/search?q=a,b"},
+		{`2026-11-10 10:00:01 UTC,198.51.100.1,POST,/login,401,12,curl/8,DE`, "2026-11-10T10:00:01Z", "/login"},
+		{`2026-11-10 12:00:02 +0200,198.51.100.1,GET,/,200,1,x,DE`, "2026-11-10T10:00:02Z", "/"},
+		{`2026-11-10 10:00:03.25,198.51.100.1,GET,/,200,1,x,DE`, "2026-11-10T10:00:03.25Z", "/"},
+		{`1762768804123,198.51.100.1,GET,/,200,1,x,DE`, "2025-11-10T10:00:04.123Z", "/"},
+	} {
+		r, f := p.Parse(tc.line)
+		if f != "csv" || r.IP != "198.51.100.1" || r.URI() != tc.uri || r.Time.Format("2006-01-02T15:04:05.999Z") != tc.time {
+			t.Errorf("%s: %q %s %+v", tc.line, f, r.Time.Format("2006-01-02T15:04:05.999Z"), r)
+		}
+	}
+	if _, f := p.Parse(`2026-11-10T10:00:00Z,198.51.100.1,GET,/,200`); f != "" {
+		t.Error("short row accepted")
+	}
+	var tsv Parser
+	if _, f := tsv.Parse("time\tclient_ip\tmethod\turl\tstatus\tbytes\tuser_agent"); f != "header" {
+		t.Fatal("TSV header")
+	}
+	r, f := tsv.Parse("2026-11-10T10:00:00Z\t198.51.100.2\tGET\t/a,b\t404\t9\tMozilla/5.0 (a, b)")
+	if f != "tsv" || r.URI() != "/a,b" || r.Status != 404 || r.Agent != "Mozilla/5.0 (a, b)" {
+		t.Fatalf("TSV: %q %+v", f, r)
+	}
+	// Names without a time, a client or a target are not a header.
+	for _, line := range []string{"name,email,phone", "time,method,url,status", "a\tb\tc", `198.51.100.1 - - [10/Nov/2026:10:00:00 +0000] "GET /a,b,c HTTP/1.1" 200 5`} {
+		var q Parser
+		if _, f := q.Parse(line); f == "header" {
+			t.Errorf("%q read as a header", line)
+		}
+	}
+	var dup Parser
+	if _, f := dup.Parse("time,timestamp,ip,url"); f == "header" {
+		t.Error("two time columns accepted")
+	}
+}

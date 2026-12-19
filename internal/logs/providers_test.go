@@ -142,7 +142,9 @@ func TestLayoutSelection(t *testing.T) {
 	}
 }
 func FuzzProviderHeaders(f *testing.F) {
-	for _, pair := range [][2]string{{cfFields, cfLine}, {pipeFields, pipeRow}, {zeekFields, zeekRow}, {"", zeekJSON}} {
+	for _, pair := range [][2]string{{cfFields, cfLine}, {pipeFields, pipeRow}, {zeekFields, zeekRow}, {"", zeekJSON},
+		{"", gcpLB}, {"", frontDoor}, {"", appGateway}, {"_time,clientip,method,uri,status", "2026-11-10 10:00:00 UTC,192.0.2.1,GET,/,200"},
+		{"time\tip\tmethod\turl", "1762768800123\t192.0.2.1\tGET\t/"}, {"", `<134>1 2026-11-10T10:00:00Z h nginx - - - 192.0.2.1 - - [10/Nov/2026:10:00:00 +0000] "GET / HTTP/1.1" 200 1`}} {
 		f.Add(pair[0], pair[1])
 	}
 	f.Fuzz(func(t *testing.T, header, row string) {
@@ -150,9 +152,13 @@ func FuzzProviderHeaders(f *testing.F) {
 		p.Parse(header)
 		r, layout := p.Parse(row)
 		switch layout {
-		case "cloudfront", "zeek", "zeek-json", "iis-httperr", "haproxy":
+		case "cloudfront", "zeek", "zeek-json", "iis-httperr", "haproxy", "azure-front-door":
 			if r.Origin() != 0 || r.IP == "" || r.Time.Year() < 1 {
 				t.Fatal("invalid provider observation")
+			}
+		case "gcp-http", "azure-app-gateway", "csv", "tsv":
+			if r.IP == "" || r.Path == "" || r.Time.Year() < 1 || r.Time.Year() > 9999 {
+				t.Fatal("invalid export observation")
 			}
 		}
 	})

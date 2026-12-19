@@ -44,7 +44,8 @@ func selectOption(s *logs.Selection, key, value string) error {
 		switch value {
 		case "aws-alb":
 			value = "alb"
-		case "common", "combined", "iis-w3c", "json", "alb", "nginx-proxy", "cloudfront", "aws-elb", "w3c", "iis-httperr", "haproxy", "pipe", "iso-custom", "zeek", "zeek-json":
+		case "common", "combined", "iis-w3c", "json", "alb", "nginx-proxy", "cloudfront", "aws-elb", "w3c", "iis-httperr", "haproxy", "pipe", "iso-custom", "zeek", "zeek-json",
+			"csv", "tsv", "gcp-http", "azure-front-door", "azure-app-gateway":
 		default:
 			return errors.New("unknown --format, see argus --help for supported formats")
 		}
