@@ -88,6 +88,24 @@ func ordinaryRead(r *logs.Request) bool {
 	return action == "" || action == "allow"
 }
 
+// addOnce keeps one observation per address and value, sparing the shared
+// candidate budget for rules that only need to know an address took part.
+// The sorter feeds one client at a time. A later observation with context
+// replaces one without.
+func (c *collector) addOnce(r *logs.Request, kind, value string, context bool) {
+	if g := c.byKey[groupKey{id(r.Scope), id(value), kind}]; g != nil && g.peer == r.IP && len(g.rows) > g.base {
+		if last := &g.rows[len(g.rows)-1]; context && !last.context {
+			*last = rotationCandidate(r, kind, 0, context)
+		}
+		return
+	}
+	c.add(r, kind, value, 0, context)
+}
+
+// maxSharedAttack is the most addresses that can share a specific attack
+// request. More are a campaign or a common scanner payload.
+const maxSharedAttack = 5
+
 // A repeated number, generic user agent, network prefix or proximity in
 // time alone is insufficient. Numeric routes are handled separately.
 func (c *collector) add(r *logs.Request, kind, value string, num uint64, context bool) {
@@ -139,6 +157,14 @@ func (c *collector) add(r *logs.Request, kind, value string, num uint64, context
 	if kind == "DISTRIBUTED-ENUM" {
 		c.sequenceCount++
 	}
+}
+
+func (g *group) addresses() int {
+	seen := map[string]bool{}
+	for _, row := range g.rows {
+		seen[row.record.IP] = true
+	}
+	return len(seen)
 }
 
 // Compact only on saturation. Until then there is no sampling loss.
@@ -209,6 +235,9 @@ func (c *collector) groups() []Rotation {
 		if k.kind == "DISTRIBUTED-ENUM" {
 			ranges = numericRanges(g.rows)
 		}
+		if k.kind == "SHARED-ATTACK" && g.addresses() > maxSharedAttack {
+			continue
+		}
 		for _, rows := range ranges {
 			out = g.appendMatches(out, k.kind, rows)
 		}
@@ -242,6 +271,8 @@ func (g *group) appendMatches(out []Rotation, kind string, rows []candidate) []R
 		window = 10 * time.Minute
 	case "SHARED-PROBE":
 		window = 10 * time.Minute
+	case "SHARED-SHELL", "SHARED-ATTACK":
+		window = 7 * 24 * time.Hour
 	}
 	for start, end := 0, 0; start < len(rows)-1; {
 		for end < len(rows) && rows[end].record.Time.Sub(rows[start].record.Time) <= window {
@@ -323,6 +354,15 @@ func (g *group) matchGroup(kind string, rows []candidate, counts distribution) (
 			return out, false
 		}
 		out.Reason = "Multiple addresses requested the same numbered server script within 24 hours, including a 2xx response. Check deployment records."
+	case "SHARED-SHELL":
+		out.Reason = "Several addresses got a 2xx with a body from the same rarely used server script within seven days, in an upload or temporary folder or with a matching request. Check the script for a web shell and compare the requests' parameters."
+		out.Severity = high
+	case "SHARED-ATTACK":
+		if !strong {
+			return out, false
+		}
+		out.Reason = "Two to five addresses sent the same matching request within seven days, and at least one got a 2xx with a body. A payload that worked can be reused from another address. Treat the group as a lead and compare each address's other activity."
+		out.Severity = medium
 	case "SHARED-INTENT":
 		if !strong {
 			return out, false

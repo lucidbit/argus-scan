@@ -478,6 +478,11 @@ func (a *Analyzer) signals(v *activity, r *logs.Request, o detect.Observation, i
 			if b != nil && !b.shared && b.firstClient == id(r.IP) && (attack || series != nil && r.Query != "" || numberedUpload.MatchString(path)) {
 				v.check("ATTACKER-ONLY", high, "A script with unusual request context returned a body only to this address in the supplied logs.", r, nil)
 			}
+			// The same rarely used script answering several addresses can
+			// be one web shell used from several places.
+			if b.rare() && (attack || numberedUpload.MatchString(path)) {
+				a.rotation.addOnce(r, "SHARED-SHELL", r.Path, true)
+			}
 		}
 	}
 	if strings.Contains(path, ".") && numberedUpload.MatchString(path) {
@@ -539,6 +544,11 @@ func (a *Analyzer) signals(v *activity, r *logs.Request, o detect.Observation, i
 	}
 	if r.Query != "" && r.Client() != "-" && len(r.Query) >= 12 {
 		a.rotation.add(r, "SHARED-PROBE", r.Method+"\x00"+uri+"\x00"+r.Agent, 0, true)
+	}
+	// A specific payload sent from several addresses, whatever their
+	// labels. Short or payload-free targets are too common to link.
+	if len(uri) >= 24 && (r.Query != "" || strings.Contains(r.Path, "%")) {
+		a.rotation.addOnce(r, "SHARED-ATTACK", r.Method+"\x00"+uri, ok && body(r))
 	}
 	if state := v.route(id(r.Path)); state != nil && state.variants.add(uri, 5) {
 		v.refined = true
