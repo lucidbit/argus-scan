@@ -54,20 +54,32 @@ var changesState = func(text string) bool {
 }
 
 // mayBeDelimitedHeader reports a line whose first comma- or tab-separated
-// value could be a column name. A record starts with a time or an address.
+// value could be a column name. A record starts with a time or an address,
+// and the first bytes of most lines rule out a name.
 func mayBeDelimitedHeader(text string) bool {
 	end := strings.IndexAny(text, ",\t")
-	if end < 0 {
+	if end <= 0 || end > 72 {
 		return false
 	}
-	name, _ := normalizeColumn(text[:end])
+	first := text[:end]
+	if !nameStart(first[0]) || strings.ContainsAny(first, "/:") {
+		return false
+	}
+	name, _ := normalizeColumn(first)
 	return columnName.MatchString(name)
 }
 
+// nameStart reports a byte that can start a column name, possibly quoted.
+func nameStart(c byte) bool {
+	return 'a' <= c|0x20 && c|0x20 <= 'z' || c == '_' || c == '@' || c == '"'
+}
+
 // parsePipeline parses lines on workers and hands the results to handle in
-// input order. Feed lines with add, then call finish.
+// input order. Feed lines with add, then call finish. On one core it parses
+// each line as it comes, since workers would only take turns.
 type parsePipeline struct {
 	parser  *Parser
+	serial  func(parsedLine) error
 	jobs    chan *parseBatch
 	ordered chan *parseBatch
 	stop    chan struct{}
@@ -81,8 +93,12 @@ type parsePipeline struct {
 }
 
 func newParsePipeline(parser *Parser, handle func(parsedLine) error) *parsePipeline {
-	n := min(maxParseWorkers, max(1, runtime.GOMAXPROCS(0)-1))
-	p := &parsePipeline{parser: parser, jobs: make(chan *parseBatch, 4*n), ordered: make(chan *parseBatch, 4*n), stop: make(chan struct{})}
+	if runtime.GOMAXPROCS(0) == 1 {
+		return &parsePipeline{parser: parser, serial: handle}
+	}
+	n := min(maxParseWorkers, runtime.GOMAXPROCS(0)-1)
+	// Two batches a worker keep the workers busy. More only hold memory.
+	p := &parsePipeline{parser: parser, jobs: make(chan *parseBatch, 2*n), ordered: make(chan *parseBatch, 2*n), stop: make(chan struct{})}
 	for range n {
 		p.workers.Add(1)
 		go func() {
@@ -124,6 +140,13 @@ func newParsePipeline(parser *Parser, handle func(parsedLine) error) *parsePipel
 
 // add queues one line. It returns an error once the consumer has failed.
 func (p *parsePipeline) add(text string, line int, start int64) error {
+	if p.serial != nil {
+		if p.failed == nil {
+			r, format := p.parser.Parse(text)
+			p.failed = p.serial(parsedLine{r, format, line, start})
+		}
+		return p.failed
+	}
 	if changesState(text) {
 		// Parse it here, in order, with the live parser. Later batches copy
 		// the state it sets.
@@ -177,6 +200,9 @@ func (p *parsePipeline) send(b *parseBatch, parse bool) error {
 // finish handles the remaining lines and stops the workers. It returns the
 // consumer's error, if any.
 func (p *parsePipeline) finish() error {
+	if p.serial != nil {
+		return p.failed
+	}
 	err := p.flush()
 	close(p.ordered)
 	close(p.jobs)

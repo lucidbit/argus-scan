@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -132,6 +133,15 @@ func TestMayBeDelimitedHeader(t *testing.T) {
 			t.Errorf("%q: %v", line, got)
 		}
 	}
+	for _, line := range []string{"@timestamp,source.ip,url.original", `"Client IP"	"Request URI"	"Time"`} {
+		if !mayBeDelimitedHeader(line) {
+			t.Errorf("%q: not a header", line)
+		}
+	}
+	syslog := `Nov 10 10:00:00 web nginx: 192.0.2.1 - - [10/Nov/2026:10:00:00 +0000] "GET / HTTP/1.1" 200 5 "-" "Mozilla/5.0 (X11, Linux)"`
+	if mayBeDelimitedHeader(syslog) {
+		t.Error("a syslog record")
+	}
 }
 
 type seen struct {
@@ -160,6 +170,28 @@ func TestParallelParseMatchesSerial(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("request %d: %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+// On one core the pipeline parses each line as it comes, with the same
+// result.
+func TestSerialParse(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	for _, log := range []string{mixedLog(), tsvLog()} {
+		if got, _ := pipelineParse(t, log); !slices.Equal(got, serialParse(log)) {
+			t.Fatal("serial pipeline differs")
+		}
+	}
+	stop := errors.New("enough")
+	calls := 0
+	_, err := ReadSelected(context.Background(), []Input{{Path: "-"}}, strings.NewReader(mixedLog()), nil, Selection{}, func(Request) error {
+		if calls++; calls == 3000 {
+			return stop
+		}
+		return nil
+	})
+	if !errors.Is(err, stop) || calls != 3000 {
+		t.Fatalf("%v after %d requests", err, calls)
 	}
 }
 
