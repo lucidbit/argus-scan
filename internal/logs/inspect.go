@@ -79,29 +79,20 @@ func Inspect(ctx context.Context, src Input, stdin io.Reader) (Sample, error) {
 	}
 	var walk func(u unit, o *opened) error
 	walk = func(u unit, o *opened) error {
-		defer o.close()
 		if o.archive == nil {
 			return sample(o)
 		}
-		list, err := o.archive.members(u)
-		if err != nil {
-			return err
-		}
-		for _, m := range list {
+		_, err := o.archive.each(u, func(m unit) error {
 			child, err := openUnit(ctx, m, &remaining, io.Discard)
 			if err != nil {
 				return err
 			}
-			if err := walk(m, child); err != nil {
-				return err
-			}
-		}
-		return nil
+			defer child.close()
+			return walk(m, child)
+		})
+		return err
 	}
-	o, err := resolve(ctx, src, stdin, &remaining, io.Discard)
-	if err == nil {
-		err = walk(unit{path: src.Path, name: src.Path}, o)
-	}
+	err := withOpened(ctx, src, stdin, &remaining, io.Discard, walk)
 	if errors.Is(err, limit) {
 		err = nil
 	}

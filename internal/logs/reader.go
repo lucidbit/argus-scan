@@ -35,6 +35,8 @@ type FileStats struct {
 	Path     string `json:"path"`
 	Lines    int    `json:"lines"`
 	Requests int    `json:"requests"`
+	// archive marks an archive's own entry, which holds no records.
+	archive bool
 }
 
 type Stats struct {
@@ -134,6 +136,18 @@ func Expand(paths []string) ([]Input, error) {
 	return files, nil
 }
 
+// LogFiles counts the files read for records: inputs and archive members,
+// but not the archives that hold them.
+func (s Stats) LogFiles() int {
+	n := 0
+	for _, f := range s.Files {
+		if !f.archive {
+			n++
+		}
+	}
+	return n
+}
+
 type Progress func(stage, message string)
 type countingReader struct {
 	io.Reader
@@ -207,18 +221,30 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 		}
 		defer o.close()
 		if o.archive != nil {
-			// The archive's own entry precedes its members.
-			list, err := o.archive.members(u)
-			f.SHA256, f.Members = fmt.Sprintf("%x", hash.Sum(nil)), len(list)
+			// The archive's own entry precedes its members. Its digest and
+			// member count are known once every member is read.
+			index := len(stats.Files)
+			f.archive = true
 			stats.Files = append(stats.Files, f)
+			var fatal error
+			n, err := o.archive.each(u, func(m unit) error {
+				fatal = visit(m)
+				return fatal
+			})
+			if fatal != nil {
+				return fatal
+			}
+			if err == nil {
+				err = o.drain()
+			}
+			if errors.Is(err, errExpanded) || ctx.Err() != nil {
+				return errors.Join(err, ctx.Err())
+			}
+			stats.Files[index].Members = n
 			if err != nil {
 				stats.Errors[f.Path] = safe.Text(err.Error())
-				return nil
-			}
-			for _, m := range list {
-				if err := visit(m); err != nil {
-					return err
-				}
+			} else {
+				stats.Files[index].SHA256 = fmt.Sprintf("%x", hash.Sum(nil))
 			}
 			return nil
 		}
@@ -321,23 +347,26 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 		} else if basePaths[u.name] == "" {
 			u.name = input.Path
 		}
-		release := func() {}
+		var err error
 		if strings.Contains(input.Path, MemberSeparator) {
 			// A named member is read alone, as its own source.
-			member, done, err := findMember(ctx, input, stdin, &remaining)
-			if err != nil {
+			var fatal error
+			err = withMember(ctx, input, stdin, &remaining, func(m unit) error {
+				m.path, m.name = input.Path, input.Path
+				fatal = visit(m)
+				return fatal
+			})
+			if err != nil && fatal == nil {
 				if errors.Is(err, errExpanded) || ctx.Err() != nil {
 					return stats, errors.Join(err, ctx.Err())
 				}
 				stats.Errors[safe.Text(input.Path)] = safe.Text(err.Error())
 				stats.Files = append(stats.Files, FileStats{Path: safe.Text(input.Path)})
-				continue
+				err = nil
 			}
-			u, release = member, done
-			u.path, u.name = input.Path, input.Path
+		} else {
+			err = visit(u)
 		}
-		err := visit(u)
-		release()
 		if err != nil {
 			return stats, err
 		}
@@ -358,15 +387,12 @@ func readHashed(ctx context.Context, in Input, stdin io.Reader, remaining *int64
 	if in.Err != nil {
 		return in.Err
 	}
-	o, err := resolve(ctx, in, stdin, remaining, digest)
-	if err != nil {
-		return err
-	}
-	defer o.close()
-	if o.archive != nil {
-		return errors.New("this is an archive. Name a member, such as " + safe.Text(in.Path) + MemberSeparator + "access.log")
-	}
-	return readText(ctx, o, remaining, consume)
+	return withOpened(ctx, in, stdin, remaining, digest, func(_ unit, o *opened) error {
+		if o.archive != nil {
+			return errors.New("this is an archive. Name a member, such as " + safe.Text(in.Path) + MemberSeparator + "access.log")
+		}
+		return readText(ctx, o, remaining, consume)
+	})
 }
 
 // stdinReader reads standard input so that cancellation reaches it.
@@ -397,6 +423,11 @@ func (r readCloser) Close() error { return r.close() }
 // bytes read so far and the decompressed offset of the line.
 func readText(ctx context.Context, o *opened, remaining *int64, consume func([]byte, int64, int64) error) error {
 	reader := o.text
+	if o.budgeted {
+		// The archive stream already counts these bytes.
+		local := *remaining
+		remaining = &local
+	}
 	initial := *remaining
 	if head, _ := reader.Peek(3); bytes.Equal(head, []byte{0xef, 0xbb, 0xbf}) {
 		reader.Discard(3)

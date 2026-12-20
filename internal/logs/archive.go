@@ -116,6 +116,9 @@ type unit struct {
 	size  int64
 	open  func() (io.ReadCloser, error)
 	depth int
+	// streamed marks a tar member, whose bytes count against the expansion
+	// budget as the archive stream is read.
+	streamed bool
 }
 
 // opened is a unit's text, or the archive it holds.
@@ -123,17 +126,35 @@ type opened struct {
 	text    *bufio.Reader
 	counted *countingReader
 	archive archive
-	close   func()
+	// rest is what remains of an archive stream after its last member.
+	rest  io.Reader
+	close func()
+	// budgeted text already counted against the expansion budget.
+	budgeted bool
 }
 
-// archive lists the regular files of a zip or tar archive in archive order,
-// as units below parent.
+// drain reads an archive to its end, so that its digest covers every byte
+// and a compressed stream's own check runs.
+func (o *opened) drain() error {
+	if o.rest != nil {
+		if _, err := io.Copy(io.Discard, o.rest); err != nil {
+			return err
+		}
+	}
+	_, err := io.Copy(io.Discard, o.counted)
+	return err
+}
+
+// archive is the regular files of a zip or tar archive. each passes them to
+// visit in archive order, as units below parent, and returns how many it
+// passed. A member can be read only until visit returns.
 type archive interface {
-	members(parent unit) ([]unit, error)
+	each(parent unit, visit func(unit) error) (int, error)
 }
 
 // openUnit opens a unit, passing its bytes through digest. A zip archive is
-// read to the end so its digest is complete before its members.
+// read to the end before its members, which it reads in place or from
+// temporary storage. A tar archive is read once, as a stream.
 func openUnit(ctx context.Context, u unit, remaining *int64, digest io.Writer) (*opened, error) {
 	raw, err := u.open()
 	if err != nil {
@@ -146,50 +167,70 @@ func openUnit(ctx context.Context, u unit, remaining *int64, digest io.Writer) (
 		raw.Close()
 		return nil, err
 	}
-	// A tar header needs 512 bytes. Look only at those already read, so that
-	// an idle pipe with a few short lines does not block.
-	head, _ := text.Peek(4)
-	if text.Buffered() >= 512 {
-		head, _ = text.Peek(512)
-	}
+	closeAll := func() { closeText(); raw.Close() }
 	kind := ""
-	switch {
+	switch head := peekHead(text); {
 	case isZip(head):
 		kind = "zip"
 	case isTar(head):
 		kind = "tar"
 	default:
-		return &opened{text: text, counted: counted, close: func() { closeText(); raw.Close() }}, nil
+		return &opened{text: text, counted: counted, close: closeAll, budgeted: u.streamed && text == br}, nil
 	}
 	if u.depth >= maxArchiveDepth {
-		closeText()
-		raw.Close()
+		closeAll()
 		return nil, fmt.Errorf("archives nested more than %d deep", maxArchiveDepth)
+	}
+	if kind == "tar" {
+		stream := &budgetReader{r: text, remaining: remaining}
+		return &opened{counted: counted, archive: tarArchive{stream}, rest: stream, close: closeAll}, ctx.Err()
 	}
 	data, size, cleanup, err := randomAccess(u, raw, br, text, counted, closeText, remaining)
 	if err != nil {
 		return nil, err
 	}
-	o := &opened{counted: counted, close: cleanup}
-	switch kind {
-	case "zip":
-		z, err := zip.NewReader(data, size)
-		if err != nil {
-			cleanup()
-			return nil, fmt.Errorf("reading zip archive: %w", err)
-		}
-		registerMethods(z)
-		o.archive = zipArchive{z}
-	case "tar":
-		o.archive = tarArchive{data, size}
+	z, err := zip.NewReader(data, size)
+	if err != nil {
+		cleanup()
+		return nil, fmt.Errorf("reading zip archive: %w", err)
 	}
-	return o, ctx.Err()
+	registerMethods(z)
+	return &opened{counted: counted, archive: zipArchive{z}, close: cleanup}, ctx.Err()
 }
 
-// randomAccess gives an archive's bytes the random access that its members
-// need. A file on disk is read in place after it is hashed. An archive
-// inside a compressed stream or another archive is spooled to temporary
-// storage, which counts against the expansion budget.
+// peekHead returns the first bytes of a stream, enough to recognize an
+// archive. A tar header needs 512 bytes, but text from an idle pipe must not
+// block on them: wait for more only when the bytes already read are binary.
+func peekHead(text *bufio.Reader) []byte {
+	head, _ := text.Peek(4)
+	if n := text.Buffered(); n >= 512 {
+		head, _ = text.Peek(512)
+	} else if b, _ := text.Peek(n); bytes.IndexByte(b, 0) >= 0 {
+		head, _ = text.Peek(512)
+	}
+	return head
+}
+
+// budgetReader counts the bytes of an archive stream against the expansion
+// budget: its members, headers and padding.
+type budgetReader struct {
+	r         io.Reader
+	remaining *int64
+}
+
+func (b *budgetReader) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	*b.remaining -= int64(n)
+	if *b.remaining < 0 {
+		return n, errExpanded
+	}
+	return n, err
+}
+
+// randomAccess gives a zip archive's bytes the random access that its
+// members need. A file on disk is read in place after it is hashed. An
+// archive inside a compressed stream or another archive is spooled to
+// temporary storage, which counts against the expansion budget.
 func randomAccess(u unit, raw io.ReadCloser, br, text *bufio.Reader, counted *countingReader, closeText func(), remaining *int64) (io.ReaderAt, int64, func(), error) {
 	if u.disk != "" && text == br {
 		if _, err := io.Copy(io.Discard, br); err != nil {
@@ -269,11 +310,11 @@ func registerMethods(z *zip.Reader) {
 
 type zipArchive struct{ *zip.Reader }
 
-func (z zipArchive) members(parent unit) ([]unit, error) {
+func (z zipArchive) each(parent unit, visit func(unit) error) (int, error) {
 	if len(z.File) > maxArchiveMembers {
-		return nil, fmt.Errorf("archive has more than %d members", maxArchiveMembers)
+		return 0, fmt.Errorf("archive has more than %d members", maxArchiveMembers)
 	}
-	var out []unit
+	n := 0
 	for _, f := range z.File {
 		mode := f.Mode()
 		if mode.IsDir() || !mode.IsRegular() || strings.HasSuffix(f.Name, "/") {
@@ -290,52 +331,46 @@ func (z zipArchive) members(parent unit) ([]unit, error) {
 			}
 			return r, err
 		}
-		out = append(out, unit{path: parent.path + MemberSeparator + f.Name, name: parent.name + MemberSeparator + f.Name,
-			size: int64(min(f.CompressedSize64, 1<<62)), open: open, depth: parent.depth + 1})
+		n++
+		if err := visit(unit{path: parent.path + MemberSeparator + f.Name, name: parent.name + MemberSeparator + f.Name,
+			size: int64(min(f.CompressedSize64, 1<<62)), open: open, depth: parent.depth + 1}); err != nil {
+			return n, err
+		}
 	}
-	return out, nil
+	return n, nil
 }
 
-type tarArchive struct {
-	data io.ReaderAt
-	size int64
-}
+// tarArchive reads a tar stream once, in order. Each regular member reads
+// as the extracted file would, sparse files included. Links, directories
+// and devices hold no log text.
+type tarArchive struct{ stream io.Reader }
 
-// members walks the tar headers. A regular member's bytes follow its header
-// unchanged, so each member reads as a section of the archive. Links,
-// directories and devices hold no log text.
-func (t tarArchive) members(parent unit) ([]unit, error) {
-	section := io.NewSectionReader(t.data, 0, t.size)
-	tr := tar.NewReader(section)
-	var out []unit
+func (t tarArchive) each(parent unit, visit func(unit) error) (int, error) {
+	tr := tar.NewReader(t.stream)
+	n := 0
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
-			return out, nil
+			return n, nil
 		}
 		if err != nil {
-			return out, fmt.Errorf("reading tar archive: %w", err)
+			if errors.Is(err, errExpanded) {
+				return n, err
+			}
+			return n, fmt.Errorf("reading tar archive: %w", err)
 		}
 		if !h.FileInfo().Mode().IsRegular() {
 			continue
 		}
-		if len(out) >= maxArchiveMembers {
-			return nil, fmt.Errorf("archive has more than %d members", maxArchiveMembers)
+		if n == maxArchiveMembers {
+			return n, fmt.Errorf("archive has more than %d members", maxArchiveMembers)
 		}
-		offset, err := section.Seek(0, io.SeekCurrent)
-		if err != nil {
-			return out, err
-		}
-		size, sparse := h.Size, h.Typeflag == tar.TypeGNUSparse || h.PAXRecords["GNU.sparse.map"] != "" || h.PAXRecords["GNU.sparse.major"] != ""
-		open := func() (io.ReadCloser, error) {
-			if sparse {
-				return nil, errors.New("sparse archive members are not supported. Extract the archive first")
-			}
-			return io.NopCloser(io.NewSectionReader(t.data, offset, size)), nil
-		}
+		n++
 		name := strings.TrimPrefix(h.Name, "./")
-		out = append(out, unit{path: parent.path + MemberSeparator + name, name: parent.name + MemberSeparator + name,
-			size: size, open: open, depth: parent.depth + 1})
+		if err := visit(unit{path: parent.path + MemberSeparator + name, name: parent.name + MemberSeparator + name,
+			size: h.Size, open: func() (io.ReadCloser, error) { return io.NopCloser(tr), nil }, depth: parent.depth + 1, streamed: true}); err != nil {
+			return n, err
+		}
 	}
 }
 
@@ -356,72 +391,75 @@ func inputUnit(ctx context.Context, in Input, stdin io.Reader) unit {
 	return u
 }
 
-// findMember walks a path through archive members, such as
-// logs.zip!/inner.zip!/access.log, and returns the final member unopened.
-// release closes the archives around it.
-func findMember(ctx context.Context, in Input, stdin io.Reader, remaining *int64) (unit, func(), error) {
+// errStop ends a walk through an archive once the member is found.
+var errStop = errors.New("member found")
+
+// withMember walks a path through archive members, such as
+// logs.zip!/inner.tar.gz!/access.log, and passes the final member, not yet
+// opened, to fn while the archives around it are open. When a member name
+// itself contains the separator, the first member in archive order that
+// leads to the path wins.
+func withMember(ctx context.Context, in Input, stdin io.Reader, remaining *int64, fn func(unit) error) error {
 	outer, rest, _ := strings.Cut(in.Path, MemberSeparator)
-	u := inputUnit(ctx, Input{Path: outer, Info: in.Info}, stdin)
-	var parents []*opened
-	release := func() {
-		for i := len(parents) - 1; i >= 0; i-- {
-			parents[i].close()
-		}
-	}
-	for {
-		o, err := openUnit(ctx, u, remaining, io.Discard)
-		if err != nil {
-			release()
-			return unit{}, nil, err
-		}
-		parents = append(parents, o)
-		if o.archive == nil {
-			release()
-			return unit{}, nil, errNotFound
-		}
-		list, err := o.archive.members(u)
-		if err != nil {
-			release()
-			return unit{}, nil, err
-		}
-		// Match the longest member name, which can itself contain the
-		// separator.
-		var next *unit
-		best := -1
-		for i := range list {
-			name := strings.TrimPrefix(list[i].path, u.path+MemberSeparator)
-			if (rest == name || strings.HasPrefix(rest, name+MemberSeparator)) && len(name) > best {
-				next, best = &list[i], len(name)
-			}
-		}
-		if next == nil {
-			release()
-			return unit{}, nil, errNotFound
-		}
-		name := strings.TrimPrefix(next.path, u.path+MemberSeparator)
-		if name == rest {
-			return *next, release, nil
-		}
-		rest, u = strings.TrimPrefix(rest, name+MemberSeparator), *next
-	}
+	return descend(ctx, inputUnit(ctx, Input{Path: outer, Info: in.Info}, stdin), rest, remaining, fn)
 }
 
-// resolve opens the unit that a path names. Only that unit passes through
-// digest.
-func resolve(ctx context.Context, in Input, stdin io.Reader, remaining *int64, digest io.Writer) (*opened, error) {
+func descend(ctx context.Context, u unit, rest string, remaining *int64, fn func(unit) error) error {
+	o, err := openUnit(ctx, u, remaining, io.Discard)
+	if err != nil {
+		return err
+	}
+	defer o.close()
+	if o.archive == nil {
+		return errNotFound
+	}
+	found := false
+	_, err = o.archive.each(u, func(m unit) error {
+		name := strings.TrimPrefix(m.path, u.path+MemberSeparator)
+		if name == rest {
+			found = true
+			if err := fn(m); err != nil {
+				return err
+			}
+			return errStop
+		}
+		inner, ok := strings.CutPrefix(rest, name+MemberSeparator)
+		if !ok {
+			return nil
+		}
+		switch err := descend(ctx, m, inner, remaining, fn); {
+		case err == nil:
+			found = true
+			return errStop
+		case errors.Is(err, errNotFound):
+			// Another member may lead to the path.
+			return nil
+		default:
+			return err
+		}
+	})
+	if errors.Is(err, errStop) {
+		err = nil
+	}
+	if err == nil && !found {
+		err = errNotFound
+	}
+	return err
+}
+
+// withOpened opens the unit that a path names and passes it to fn. Only that
+// unit passes through digest.
+func withOpened(ctx context.Context, in Input, stdin io.Reader, remaining *int64, digest io.Writer, fn func(unit, *opened) error) error {
+	open := func(u unit) error {
+		o, err := openUnit(ctx, u, remaining, digest)
+		if err != nil {
+			return err
+		}
+		defer o.close()
+		return fn(u, o)
+	}
 	if !strings.Contains(in.Path, MemberSeparator) {
-		return openUnit(ctx, inputUnit(ctx, in, stdin), remaining, digest)
+		return open(inputUnit(ctx, in, stdin))
 	}
-	u, release, err := findMember(ctx, in, stdin, remaining)
-	if err != nil {
-		return nil, err
-	}
-	o, err := openUnit(ctx, u, remaining, digest)
-	if err != nil {
-		release()
-		return nil, err
-	}
-	inner := o.close
-	o.close = func() { inner(); release() }
-	return o, nil
+	return withMember(ctx, in, stdin, remaining, open)
 }

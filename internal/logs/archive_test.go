@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
@@ -122,7 +123,7 @@ func TestArchives(t *testing.T) {
 		t.Fatalf("%d files, %d requests, errors %v", len(stats.Files), stats.Requests, stats.Errors)
 	}
 	for i, f := range stats.Files {
-		rel := strings.TrimPrefix(f.Path, dir+"/")
+		rel := filepath.ToSlash(strings.TrimPrefix(f.Path, dir+string(filepath.Separator)))
 		w, ok := want[rel]
 		if !ok || f.Requests != w.requests || f.Members != w.members || f.SHA256 != w.sha {
 			t.Errorf("file %d %s: %+v, want %+v", i+1, rel, f, w)
@@ -356,7 +357,7 @@ func TestTarArchives(t *testing.T) {
 			t.Fatalf("%s: %d files, %d requests, errors %v", base, len(stats.Files), stats.Requests, stats.Errors)
 		}
 		for _, f := range stats.Files {
-			rel := strings.TrimPrefix(f.Path, dir+"/")
+			rel := filepath.ToSlash(strings.TrimPrefix(f.Path, dir+string(filepath.Separator)))
 			if w, ok := want[rel]; !ok || f.Requests != w.requests || f.Members != w.members || f.SHA256 != w.sha {
 				t.Errorf("%s: %+v, want %+v", rel, f, w)
 			}
@@ -396,27 +397,102 @@ func TestTarDetection(t *testing.T) {
 	if isTar(text) || isTar(archive[:300]) {
 		t.Error("text read as tar")
 	}
-	// A sparse member cannot be read as one section, so it is refused. An
-	// old GNU sparse header is a regular header with type S and the real
-	// size at offset 483.
-	sparse := tarOf(t, tarEntry{tar.Header{Name: "s.log", Format: tar.FormatGNU}, nil})
-	sparse[156] = 'S'
-	copy(sparse[483:495], "00000000012\x00")
-	copy(sparse[148:156], "        ")
-	sum := 0
-	for _, c := range sparse[:512] {
-		sum += int(c)
+}
+
+// A sparse member reads as the extracted file would, holes included.
+func TestSparseTarMember(t *testing.T) {
+	if _, err := exec.LookPath("tar"); err != nil {
+		t.Skip("tar is not installed")
 	}
-	copy(sparse[148:156], fmt.Sprintf("%06o\x00 ", sum))
-	path := filepath.Join(t.TempDir(), "sparse.tar")
-	os.WriteFile(path, sparse, 0o600)
-	stats, _ := read(t, nil, path)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sparse.log")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Write(logLines("192.0.2", 10))
+	f.Seek(1<<20, io.SeekCurrent)
+	f.Write(logLines("198.18.0", 10))
+	f.Close()
+	extracted, _ := os.ReadFile(path)
+	cmd := exec.Command("tar", "-cSf", "sparse.tar", "sparse.log")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skip("tar -S failed:", string(out))
+	}
+	archive := fixtureAt(t, filepath.Join(dir, "sparse.tar"))
+	if !bytes.Contains(archive, []byte("GNU.sparse")) && archive[156] != 'S' {
+		t.Skip("tar stored the file without holes")
+	}
+	// The hole's NUL bytes join the first line after it into one line too
+	// long to read.
+	stats, got := read(t, nil, filepath.Join(dir, "sparse.tar"))
+	if len(got) != 19 || stats.Files[1].Skipped != 1 || len(stats.Errors) != 0 || stats.Files[1].SHA256 != digest(extracted) {
+		t.Errorf("%d requests, files %+v, errors %v", len(got), stats.Files, stats.Errors)
+	}
+}
+
+func fixtureAt(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// A tar archive is read once as a stream, from standard input or inside a
+// compressed file, without temporary storage. Its bytes count against the
+// expansion budget once.
+func TestTarStream(t *testing.T) {
+	dir := t.TempDir()
+	web1, web2 := logLines("192.0.2", 300), logLines("198.18.0", 200)
+	archive := tarOf(t,
+		tarEntry{tar.Header{Name: "logs/access.log"}, web1},
+		tarEntry{tar.Header{Name: "logs/inner.tar.gz"}, gz(tarOf(t, tarEntry{tar.Header{Name: "deep.log"}, web2}))},
+	)
+	t.Setenv("TMPDIR", filepath.Join(dir, "no-such-dir"))
+	stats, got := read(t, bytes.NewReader(gz(archive)), "-")
+	if len(got) != 500 || len(stats.Errors) != 0 || stats.Files[0].SHA256 != digest(gz(archive)) || stats.Files[0].Members != 2 {
+		t.Fatalf("%d requests, files %+v, errors %v", len(got), stats.Files, stats.Errors)
+	}
+	// Named members, nested ones included, are found in one pass.
+	path := filepath.Join(dir, "triage.tar.gz")
+	os.WriteFile(path, gz(archive), 0o600)
+	if _, got := read(t, nil, path+"!/logs/inner.tar.gz!/deep.log"); len(got) != 200 {
+		t.Errorf("nested member: %d requests", len(got))
+	}
+	stats, _ = read(t, nil, path+"!/logs/missing.log")
 	if len(stats.Errors) != 1 {
-		t.Errorf("sparse member: %v", stats.Errors)
+		t.Errorf("missing member: %v", stats.Errors)
 	}
-	for _, msg := range stats.Errors {
-		if !strings.Contains(msg, "sparse") {
-			t.Errorf("sparse member: %q", msg)
+	// The stream's bytes count once: a budget below the archive's size
+	// stops the read, one above it does not.
+	for _, tc := range []struct {
+		budget int64
+		want   error
+	}{{int64(len(archive)) / 2, errExpanded}, {int64(len(archive)) + 30000, nil}} {
+		remaining := tc.budget
+		u := inputUnit(context.Background(), Input{Path: path}, nil)
+		o, err := openUnit(context.Background(), u, &remaining, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = o.archive.each(u, func(m unit) error {
+			child, err := openUnit(context.Background(), m, &remaining, io.Discard)
+			if err != nil {
+				return err
+			}
+			defer child.close()
+			if child.archive != nil {
+				_, err := child.archive.each(m, func(unit) error { return nil })
+				return err
+			}
+			return readText(context.Background(), child, &remaining, func([]byte, int64, int64) error { return nil })
+		})
+		o.close()
+		if !errors.Is(err, tc.want) && err != tc.want {
+			t.Errorf("budget %d: %v", tc.budget, err)
 		}
 	}
 }
