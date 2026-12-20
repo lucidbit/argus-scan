@@ -90,13 +90,14 @@ type collector struct {
 	config               *Config
 	byKey                map[groupKey]*group
 	count, sequenceCount int
-	// Specific payloads have budgets of their own, so a scanner's many
-	// payloads leave room for the other rules: payloadKeys and
-	// payloadCount count their keys and observations. payloads counts the
-	// keys of the current address.
-	payloadKeys, payloadCount, payloads int
-	payloadPeer                         string
-	limited                             bool
+	// The rules that link addresses through a script or a payload have
+	// budgets of their own, so a scanner's many requests leave room for
+	// the other rules: linkKeys and linkCount count their keys and
+	// observations. linkNew counts the new keys of linkPeer, by rule.
+	linkKeys, linkCount int
+	linkNew             [2]int
+	linkPeer            string
+	limited             bool
 }
 
 var intent = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(i[0-9]{4,10}|zz[a-z0-9]{4,18})(?:[^a-z0-9]|$)`)
@@ -149,24 +150,33 @@ func (c *collector) addDaily(r *logs.Request, kind, value string, context bool) 
 			return g
 		}
 	}
-	// An address with many specific payloads makes a new token for each
-	// request, and such a token links nobody.
-	if g == nil && kind == "SHARED-ATTACK" {
-		if c.payloadPeer != r.IP {
-			c.payloadPeer, c.payloads = strings.Clone(r.IP), 0
+	// An address with many scripts or specific payloads is a scanner
+	// spraying requests or making a new token for each, which links
+	// nobody. Keep its first ones.
+	if g == nil {
+		rule := 0
+		if kind == "SHARED-ATTACK" {
+			rule = 1
 		}
-		if c.payloads >= maxPayloads {
+		if c.linkPeer != r.IP {
+			c.linkPeer, c.linkNew = strings.Clone(r.IP), [2]int{}
+		}
+		if c.linkNew[rule] >= maxLinksPerAddress {
 			return nil
 		}
-		c.payloads++
+		c.linkNew[rule]++
 	}
 	g = c.add(r, kind, value, 0, context)
 	if g != nil && kind == "SHARED-ATTACK" && g.peers > maxSharedAttack {
-		c.payloadCount -= len(g.rows)
+		c.linkCount -= len(g.rows)
 		g.rows, g.campaign = nil, true
 	}
 	return g
 }
+
+// links reports the rules that keep daily observations and have budgets
+// of their own.
+func links(kind string) bool { return kind == "SHARED-SHELL" || kind == "SHARED-ATTACK" }
 
 func sameDay(a, b time.Time) bool {
 	return a.UTC().Truncate(24 * time.Hour).Equal(b.UTC().Truncate(24 * time.Hour))
@@ -187,11 +197,12 @@ func maxTime(a, b time.Time) time.Time {
 }
 
 // maxSharedAttack is the most addresses that can share a specific attack
-// request. More are a campaign or a common scanner payload. maxPayloads is
-// the most specific payloads kept from one address.
+// request. More are a campaign or a common scanner payload.
+// maxLinksPerAddress is the most scripts, and specific payloads, kept from
+// one address.
 const (
-	maxSharedAttack = 5
-	maxPayloads     = 32
+	maxSharedAttack    = 5
+	maxLinksPerAddress = 32
 )
 
 // Addresses that payloads from unrelated senders share: public DNS
@@ -331,8 +342,8 @@ func (c *collector) add(r *logs.Request, kind, value string, num uint64, context
 		host, point := Scope(r)
 		g = &group{host: host, point: point}
 		c.byKey[k] = g
-		if kind == "SHARED-ATTACK" {
-			c.payloadKeys++
+		if links(kind) {
+			c.linkKeys++
 		}
 	}
 	if g.peer != r.IP {
@@ -342,8 +353,8 @@ func (c *collector) add(r *logs.Request, kind, value string, num uint64, context
 		g.peers++
 	}
 	g.rows = append(g.rows, rotationCandidate(r, kind, num, context))
-	if kind == "SHARED-ATTACK" {
-		c.payloadCount++
+	if links(kind) {
+		c.linkCount++
 	} else {
 		c.count++
 	}
@@ -354,13 +365,13 @@ func (c *collector) add(r *logs.Request, kind, value string, num uint64, context
 }
 
 // full reports whether another observation, and with key a new key, of
-// this kind would exceed its budget. Specific payloads get a further
+// this kind would exceed its budget. The linking rules get a further
 // quarter of each budget.
 func (c *collector) full(kind string, key bool) bool {
-	if kind == "SHARED-ATTACK" {
-		return c.payloadCount >= c.config.MaxCandidates/4 || key && c.payloadKeys >= c.config.MaxKeys/4
+	if links(kind) {
+		return c.linkCount >= c.config.MaxCandidates/4 || key && c.linkKeys >= c.config.MaxKeys/4
 	}
-	return c.count >= c.config.MaxCandidates || key && len(c.byKey)-c.payloadKeys >= c.config.MaxKeys
+	return c.count >= c.config.MaxCandidates || key && len(c.byKey)-c.linkKeys >= c.config.MaxKeys
 }
 
 // Compact only on saturation. Until then there is no sampling loss.
@@ -493,7 +504,19 @@ func (g *group) appendMatches(out []Rotation, kind string, rows []candidate) []R
 	case "SHARED-PROBE":
 		window = 10 * time.Minute
 	case "SHARED-SHELL", "SHARED-ATTACK":
-		window = 7 * 24 * time.Hour
+		// A group of these continues while each use comes within seven
+		// days of the one before, so a script or payload in use for weeks
+		// is one lead. A window the other rules test lies within one run.
+		for start, end := 0, 1; end <= len(rows); end++ {
+			if end == len(rows) || rows[end].record.Time.Sub(rows[end-1].record.Time) > 7*24*time.Hour {
+				if incident, ok := g.matchGroup(kind, rows[start:end], distribution{}); ok {
+					incident.Application, incident.Point = g.host, g.point
+					out = append(out, incident)
+				}
+				start = end
+			}
+		}
+		return out
 	}
 	for start, end := 0, 0; start < len(rows)-1; {
 		for end < len(rows) && rows[end].record.Time.Sub(rows[start].record.Time) <= window {
@@ -579,13 +602,13 @@ func (g *group) matchGroup(kind string, rows []candidate, counts distribution) (
 		if !g.answeredOnly(peers) {
 			return out, false
 		}
-		out.Reason = "Several addresses got a 2xx with a body from the same rarely used server script within seven days, in an upload or temporary folder or with commands in the requests. Check the script for a web shell and compare the requests' parameters."
+		out.Reason = "Several addresses got a 2xx with a body from the same rarely used server script, in uses no more than seven days apart, in an upload or temporary folder or with commands in the requests. Check the script for a web shell and compare the requests' parameters."
 		out.Severity = high
 	case "SHARED-ATTACK":
 		if !strong {
 			return out, false
 		}
-		out.Reason = "Two to five addresses sent the same matching request within seven days, with the same public address or random token, and at least one got a 2xx with a body. A payload of one sender's own can be reused from another address. Treat the group as a lead and compare each address's other activity."
+		out.Reason = "Two to five addresses sent the same matching request, no more than seven days apart, with the same public address or random token, and at least one got a 2xx with a body. A payload of one sender's own can be reused from another address. Treat the group as a lead and compare each address's other activity."
 		out.Severity = medium
 	case "SHARED-INTENT":
 		if !strong {

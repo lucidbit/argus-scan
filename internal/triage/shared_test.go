@@ -97,11 +97,22 @@ func TestSharedShellAcrossDays(t *testing.T) {
 		daily = append(daily, use("147.45.112.3", time.Duration(d)*day, 200)...)
 	}
 	daily = append(daily, use("185.220.101.9", 14*day+6*time.Hour, 200)...)
-	// The group holds the week before the second address, and counts
-	// each request in it.
-	if g := groupsOf(runVisits(daily), "SHARED-SHELL"); len(g) != 1 || !g[0].First.Equal(base.Add(8*day)) ||
-		!g[0].Last.Equal(base.Add(14*day+6*time.Hour+20*time.Second)) || g[0].Requests != 7*3+3 {
+	// The group holds the whole use, and counts each request in it.
+	if g := groupsOf(runVisits(daily), "SHARED-SHELL"); len(g) != 1 || !g[0].First.Equal(base) ||
+		!g[0].Last.Equal(base.Add(14*day+6*time.Hour+20*time.Second)) || g[0].Requests != 15*3+3 {
 		t.Errorf("daily use: %+v", g)
+	}
+	// Use that stops for more than a week starts another group.
+	var apart []visitRow
+	for _, d := range []time.Duration{0, 1, 10, 11} {
+		ip := "147.45.112.3"
+		if d%10 == 1 {
+			ip = "185.220.101.9"
+		}
+		apart = append(apart, use(ip, d*day, 200)...)
+	}
+	if g := groupsOf(runVisits(apart), "SHARED-SHELL"); len(g) != 2 || g[0].Requests != 6 || g[1].Requests != 6 {
+		t.Errorf("two periods: %+v", g)
 	}
 	popular := append(use("147.45.112.3", 0, 200), use("147.45.113.77", day, 200)...)
 	for i := 0; i < rareClients; i++ {
@@ -193,17 +204,18 @@ func TestSharedSpecificAttack(t *testing.T) {
 	}
 }
 
-// An address with a new token in every request keeps only its first
-// payloads, and specific payloads never take the keys of other rules.
-func TestSharedAttackBudget(t *testing.T) {
+// An address that sprays commands at many scripts, or sends a new token in
+// every request, keeps only its first ones, and the linking rules never
+// take the keys of other rules.
+func TestLinkBudget(t *testing.T) {
 	c := collector{config: &Config{MaxCandidates: 1000, MaxNumeric: 1000, MaxKeys: 8}}
 	r := request(0)
 	r.IP = "198.51.100.4"
-	for i := 0; i < maxPayloads+10; i++ {
+	for i := 0; i < maxLinksPerAddress+10; i++ {
 		c.addDaily(&r, "SHARED-ATTACK", fmt.Sprint("payload", i), true)
 	}
-	if c.payloadKeys != c.config.MaxKeys/4 || !c.limited {
-		t.Fatalf("keys %d, limited %v", c.payloadKeys, c.limited)
+	if c.linkKeys != c.config.MaxKeys/4 || !c.limited {
+		t.Fatalf("keys %d, limited %v", c.linkKeys, c.limited)
 	}
 	c.limited = false
 	for i := 0; i < c.config.MaxKeys; i++ {
@@ -216,19 +228,21 @@ func TestSharedAttackBudget(t *testing.T) {
 	}
 
 	c = collector{config: DefaultConfig()}
-	for i := 0; i < maxPayloads+10; i++ {
-		c.addDaily(&r, "SHARED-ATTACK", fmt.Sprint("payload", i), true)
+	for _, kind := range []string{"SHARED-SHELL", "SHARED-ATTACK"} {
+		for i := 0; i < maxLinksPerAddress+10; i++ {
+			c.addDaily(&r, kind, fmt.Sprint("value", i), true)
+		}
 	}
-	if c.payloadKeys != maxPayloads || c.limited {
-		t.Fatalf("keys %d, limited %v", c.payloadKeys, c.limited)
+	if c.linkKeys != 2*maxLinksPerAddress || c.linkCount != 2*maxLinksPerAddress || c.count != 0 || c.limited {
+		t.Fatalf("keys %d, observations %d and %d, limited %v", c.linkKeys, c.linkCount, c.count, c.limited)
 	}
 	// A campaign gives its observations back.
 	for i := 0; i <= maxSharedAttack; i++ {
 		r.IP = fmt.Sprintf("203.0.113.%d", i+1)
-		c.addDaily(&r, "SHARED-ATTACK", "payload0", true)
+		c.addDaily(&r, "SHARED-ATTACK", "value0", true)
 	}
-	if g := c.byKey[groupKey{id(r.Scope), id("payload0"), "SHARED-ATTACK"}]; !g.campaign || len(g.rows) != 0 || c.payloadCount != maxPayloads-1 || c.count != 0 {
-		t.Fatalf("%+v, count %d, %d", g, c.payloadCount, c.count)
+	if g := c.byKey[groupKey{id(r.Scope), id("value0"), "SHARED-ATTACK"}]; !g.campaign || len(g.rows) != 0 || c.linkCount != 2*maxLinksPerAddress-1 {
+		t.Fatalf("%+v, observations %d", g, c.linkCount)
 	}
 }
 
