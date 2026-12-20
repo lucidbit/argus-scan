@@ -565,10 +565,15 @@ func writeReport(ctx context.Context, result *scan.Result, o options, color bool
 	destination, digest := o.output, ""
 	if o.bundle {
 		var err error
-		if listed, err = bundle(ctx, o.output, result, o.share); err != nil {
+		var all report.Output
+		if listed, all, err = bundle(ctx, o.output, result, o.share); err != nil {
 			return err
 		}
 		destination = filepath.Join(o.output, "report.html")
+		// One digest to note in the case file covers every file.
+		if all.SHA256 != "" {
+			digest = " (SHA256SUMS SHA-256 " + all.SHA256 + ")"
+		}
 	} else {
 		written, err := save(ctx, o.output, render)
 		if err != nil {

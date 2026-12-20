@@ -45,8 +45,14 @@ func readSums(t *testing.T, path string) map[string]string {
 func TestOutputDigests(t *testing.T) {
 	dir := t.TempDir()
 	bundle := filepath.Join(dir, "review")
-	if code, _, diag := invoke(demoLog, "-", "-o", bundle); code != 2 {
+	code, _, diag := invoke(demoLog, "-", "-o", bundle)
+	if code != 2 {
 		t.Fatal(code, diag)
+	}
+	// The terminal names one digest, of SHA256SUMS, to note for the whole
+	// directory.
+	if all, _ := fileDigest(t, filepath.Join(bundle, "SHA256SUMS")); !strings.Contains(diag, "(SHA256SUMS SHA-256 "+all+")") {
+		t.Errorf("directory digest missing: %q", diag)
 	}
 	sums := readSums(t, filepath.Join(bundle, "SHA256SUMS"))
 	files := []string{"report.html", "findings.csv", "evidence.csv", "endpoints.csv", "lookups.csv", "report.json"}
