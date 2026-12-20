@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -128,10 +129,11 @@ func HTML(w io.Writer, r *scan.Result, share bool) error {
 	return htmlReport.Execute(w, data)
 }
 
-// Avoid spreadsheet formula interpretation after leading whitespace.
+// Avoid spreadsheet formula interpretation after leading whitespace. A
+// lone "-", which logs write for a missing header, is no formula.
 func cell(value string) string {
 	v := strings.TrimSpace(value)
-	if v != "" && strings.ContainsRune("=+-@", rune(v[0])) {
+	if v != "" && v != "-" && strings.ContainsRune("=+-@", rune(v[0])) {
 		return "'" + value
 	}
 	return value
@@ -165,6 +167,17 @@ func CSV(w io.Writer, r *scan.Result, table string) error {
 		write("id", "application", "method", "target", "observation_point", "outcome", "source_line")
 	case "lookups":
 		write("id", "start", "end", "client", "source_line", "id_kind", "request_id", "edge_source_line", "origin_source_line")
+	case "timeline":
+		// Targets and headers are attacker-supplied: every cell is escaped.
+		write(slices.Clone(scan.TimelineHeader)...)
+		if err := r.Timeline.Write(func(values []string) error {
+			write(values...)
+			return out.Error()
+		}, r.Review.Incidents); err != nil {
+			return err
+		}
+		out.Flush()
+		return out.Error()
 	default:
 		return fmt.Errorf("unknown table %q", table)
 	}

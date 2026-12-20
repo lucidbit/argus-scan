@@ -25,6 +25,12 @@ const (
 
 // Fields are copied after redaction. Long inputs cannot pin the source
 // buffer in the bounded report queue.
+// Scope returns the application and observation point that visits and
+// rotation groups record for a request.
+func Scope(r *logs.Request) (application, point string) {
+	return field(r.Host, 255), field(r.Point, 40)
+}
+
 func field(s string, n int) string {
 	s = safe.Text(s)
 	if len(s) > n {

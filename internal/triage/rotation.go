@@ -125,7 +125,8 @@ func (c *collector) add(r *logs.Request, kind, value string, num uint64, context
 		return
 	}
 	if g == nil {
-		g = &group{host: field(r.Host, 255), point: field(r.Point, 40)}
+		host, point := Scope(r)
+		g = &group{host: host, point: point}
 		c.byKey[k] = g
 	}
 	if g.peer != r.IP {

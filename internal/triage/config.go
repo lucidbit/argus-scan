@@ -18,6 +18,7 @@ type Config struct {
 	MaxCandidates, MaxNumeric, MaxKeys              int
 	Rate, Burst, LoginPosts, Refusals, HighRefusals int
 	APITargets, BulkDownloads, VolumeMB             int
+	MaxTimelineRows                                 int
 	LoginPaths, APIPrefixes                         []string
 }
 
@@ -27,7 +28,7 @@ func DefaultConfig() *Config {
 		MaxRoutes: 1024, MaxBaselinePaths: 32768, MaxJoinIDs: DefaultJoinIDs,
 		MaxCandidates: 32768, MaxNumeric: 20000, MaxKeys: 4096,
 		Rate: 60, Burst: 300, LoginPosts: 20, Refusals: 10, HighRefusals: 50,
-		APITargets: 500, BulkDownloads: 200, VolumeMB: 100,
+		APITargets: 500, BulkDownloads: 200, VolumeMB: 100, MaxTimelineRows: 1_000_000,
 	}
 }
 
@@ -56,6 +57,7 @@ func ReadConfig(r io.Reader) (*Config, error) {
 		"api_targets":                 {&c.APITargets, 100000},
 		"bulk_downloads":              {&c.BulkDownloads, 100000},
 		"volume_mb":                   {&c.VolumeMB, 1000000},
+		"max_timeline_rows":           {&c.MaxTimelineRows, 10000000},
 	}
 	d := json.NewDecoder(r)
 	bad := errors.New("config expects one JSON object")
