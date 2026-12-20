@@ -278,6 +278,9 @@ func checkOutput(path string, files []logs.Input, stdin io.Reader) error {
 		if src != nil && os.SameFile(info, src) {
 			return fmt.Errorf("%s is one of the logs to scan, so the report must go to another file", path)
 		}
+		if f.Archive != nil && os.SameFile(info, f.Archive) {
+			return fmt.Errorf("%s holds logs to scan, so the report must go to another file", path)
+		}
 	}
 	return nil
 }

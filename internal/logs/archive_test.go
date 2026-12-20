@@ -496,3 +496,30 @@ func TestTarStream(t *testing.T) {
 		}
 	}
 }
+
+// A member of an archive that is also an input is read with the archive,
+// a member named twice once, and the inputs keep their order.
+func TestMemberInputs(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "logs.zip")
+	os.WriteFile(path, zipOf(t, member{"a.log", logLines("192.0.2", 10)}, member{"b.log", logLines("198.18.0", 10)}), 0o600)
+	other := filepath.Join(dir, "other.log")
+	os.WriteFile(other, logLines("203.0.113", 10), 0o600)
+	files, err := Expand([]string{path + "!/b.log", other, path + "!/b.log", path + "!/a.log"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range files {
+		got = append(got, filepath.ToSlash(strings.TrimPrefix(f.Path, dir+string(filepath.Separator))))
+		if strings.Contains(f.Path, MemberSeparator) && (f.Archive == nil || f.Info != nil) {
+			t.Errorf("%s: archive %v, info %v", f.Path, f.Archive, f.Info)
+		}
+	}
+	if strings.Join(got, " ") != "logs.zip!/b.log other.log logs.zip!/a.log" {
+		t.Errorf("inputs %v", got)
+	}
+	if files, _ := Expand([]string{path + "!/a.log", dir}); len(files) != 2 {
+		t.Errorf("member of a scanned archive kept: %+v", files)
+	}
+}

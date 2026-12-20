@@ -35,4 +35,13 @@ func TestArchiveCommands(t *testing.T) {
 	if code, _, diag := invoke("", "show", hex.EncodeToString(sum[:])+":1", path); code != 1 || !strings.Contains(diag, "Name a member") {
 		t.Errorf("show on an archive: %d %s", code, diag)
 	}
+	// A report never replaces the archive that holds a member to scan.
+	named := filepath.Join(filepath.Dir(path), "evidence.json")
+	os.WriteFile(named, b.Bytes(), 0o600)
+	if code, _, diag := invoke("", named+"!/site/access.log", "-o", named); code != 1 || !strings.Contains(diag, "holds logs to scan") {
+		t.Errorf("report over its archive: %d %s", code, diag)
+	}
+	if kept, _ := os.ReadFile(named); !bytes.Equal(kept, b.Bytes()) {
+		t.Error("archive replaced")
+	}
 }

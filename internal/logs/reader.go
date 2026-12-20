@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -60,6 +61,9 @@ type Input struct {
 	Path string
 	Info fs.FileInfo
 	Err  error
+	// Archive is the file that holds a member path, such as logs.zip for
+	// logs.zip!/access.log. Reports must not replace it either.
+	Archive fs.FileInfo
 }
 
 // Expand fixes the input set before scanning. Directory symlinks are not
@@ -91,10 +95,11 @@ func Expand(paths []string) ([]Input, error) {
 		if outer, _, nested := strings.Cut(p, MemberSeparator); err != nil && nested {
 			// An archive member, read when the scan reaches it. Members of
 			// one archive are not aliases of each other.
-			if info, err := os.Stat(outer); err != nil || !info.Mode().IsRegular() {
+			archive, err := os.Stat(outer)
+			if err != nil || !archive.Mode().IsRegular() {
 				return nil, fmt.Errorf("cannot open %s: %s is not a readable file", p, outer)
 			}
-			files = append(files, Input{Path: p})
+			files = append(files, Input{Path: p, Archive: archive})
 			continue
 		}
 		if err != nil {
@@ -104,7 +109,7 @@ func Expand(paths []string) ([]Input, error) {
 			if !info.Mode().IsRegular() {
 				return nil, fmt.Errorf("%s is not a regular file", p)
 			}
-			add(Input{p, info, nil})
+			add(Input{Path: p, Info: info})
 			continue
 		}
 		// Follow a directory explicitly named by the user once. Do not
@@ -125,7 +130,7 @@ func Expand(paths []string) ([]Input, error) {
 			}
 			stat, err := os.Stat(path)
 			if err != nil || stat.Mode().IsRegular() {
-				add(Input{path, stat, err})
+				add(Input{Path: path, Info: stat, Err: err})
 			}
 			return nil
 		})
@@ -133,6 +138,25 @@ func Expand(paths []string) ([]Input, error) {
 			return nil, err
 		}
 	}
+	// A member is read with its archive when the archive is an input too,
+	// and a member named twice is read once.
+	var whole []fs.FileInfo
+	for _, in := range files {
+		if in.Info != nil {
+			whole = append(whole, in.Info)
+		}
+	}
+	named := map[string]bool{}
+	files = slices.DeleteFunc(files, func(in Input) bool {
+		if in.Archive == nil {
+			return false
+		}
+		if named[in.Path] || slices.ContainsFunc(whole, func(f fs.FileInfo) bool { return os.SameFile(f, in.Archive) }) {
+			return true
+		}
+		named[in.Path] = true
+		return false
+	})
 	return files, nil
 }
 
