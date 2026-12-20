@@ -69,7 +69,7 @@ func bundle(ctx context.Context, path string, r *scan.Result, share bool) ([]rep
 	// An aggregate report stays free of digests.
 	var all report.Output
 	if !share {
-		if err := write("SHA256SUMS", sums(outputs...)); err != nil {
+		if err := write(sumsName, sums(outputs...)); err != nil {
 			return nil, report.Output{}, err
 		}
 		all = outputs[len(outputs)-1]

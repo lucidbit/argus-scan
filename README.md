@@ -53,6 +53,7 @@ Check **Coverage in UTC** for gaps and look for skipped records before relying o
 | Save ranked findings | `./argus access.log -o review.json` |
 | Export all findings | `./argus access.log --events -o events.jsonl` |
 | Share counts only | `./argus access.log --share` |
+| Check a saved report | `./argus verify review.json` |
 
 **Exit code `2` means Argus found something to review.** Coverage can still be partial. In scripts, check `read.partial` in JSON or use [`--strict`](docs/usage.md#exit-codes).
 
