@@ -29,6 +29,11 @@ func TestGCPLoadBalancer(t *testing.T) {
 	if r.EdgeAction != "allow" {
 		t.Fatalf("Cloud Armor accept: %+v", r)
 	}
+	// An edge security policy, in front of Cloud CDN, decides first.
+	r, _ = p.Parse(strings.Replace(gcpLB, `"statusDetails":"response_sent_by_backend"`, `"statusDetails":"denied_by_security_policy","enforcedEdgeSecurityPolicy":{"name":"edge","outcome":"DENY"}`, 1))
+	if r.EdgeAction != "block" || r.Origin() != 0 {
+		t.Fatalf("edge policy: %+v", r)
+	}
 	// Cloud Run logs the same object without load balancer semantics.
 	r, f = p.Parse(strings.Replace(gcpLB, "http_load_balancer", "cloud_run_revision", 1))
 	if f != "gcp-http" || r.Point != "gcp" || r.AtEdge() || r.AtOrigin() || r.Origin() != 0 {

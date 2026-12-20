@@ -72,8 +72,10 @@ func gcpRecord(m fields) (Request, bool) {
 		if details == "response_sent_by_backend" {
 			f["origin_status"] = f["status"]
 		}
-		switch outcome := strings.ToUpper(m.get("jsonPayload.enforcedSecurityPolicy.outcome")); {
-		case outcome == "DENY" || details == "denied_by_security_policy":
+		// A backend security policy or an edge policy, which Cloud CDN and
+		// cached content use, decides the request.
+		switch outcome := strings.ToUpper(m.get("jsonPayload.enforcedSecurityPolicy.outcome", "jsonPayload.enforcedEdgeSecurityPolicy.outcome")); {
+		case outcome == "DENY" || strings.HasPrefix(details, "denied_by_") && strings.HasSuffix(details, "security_policy"):
 			f["edge_action"] = "block"
 		case outcome == "ACCEPT":
 			f["edge_action"] = "allow"
