@@ -61,12 +61,12 @@ func TestPHP2ShellAcrossReports(t *testing.T) {
 		level, label string
 		commands     []string
 	}{
-		"198.51.100.21": {"exploit", "PHP2Shell exploit attempt · CVE-2026-109618, CVE-2026-109619 (1 request)", nil},
-		"198.51.100.22": {"exploit", "PHP2Shell exploit attempt · CVE-2026-109618, CVE-2026-109619 (2 requests)", nil},
-		"198.51.100.23": {"probe", "PHP2Shell probe · CVE-2026-109618, CVE-2026-109619 (1 request)", nil},
-		"198.51.100.24": {"exploit", "PHP2Shell exploit attempt · CVE-2026-109618, CVE-2026-109619 (1 request)", nil},
-		"198.51.100.25": {"probe", "PHP2Shell probe · CVE-2026-109618, CVE-2026-109619 (2 requests)", nil},
-		"198.51.100.26": {"probe", "PHP2Shell probe · CVE-2026-109618, CVE-2026-109619 (1 request)", []string{"id"}},
+		"198.51.100.21": {"exploit", "PHP2Shell exploit attempt · CVE-2026-109618, CVE-2026-109619 · CISA KEV (1 request)", nil},
+		"198.51.100.22": {"exploit", "PHP2Shell exploit attempt · CVE-2026-109618, CVE-2026-109619 · CISA KEV (2 requests)", nil},
+		"198.51.100.23": {"probe", "PHP2Shell probe · CVE-2026-109618, CVE-2026-109619 · CISA KEV (1 request)", nil},
+		"198.51.100.24": {"exploit", "PHP2Shell exploit attempt · CVE-2026-109618, CVE-2026-109619 · CISA KEV (1 request)", nil},
+		"198.51.100.25": {"probe", "PHP2Shell probe · CVE-2026-109618, CVE-2026-109619 · CISA KEV (2 requests)", nil},
+		"198.51.100.26": {"probe", "PHP2Shell probe · CVE-2026-109618, CVE-2026-109619 · CISA KEV (1 request)", []string{"id"}},
 	} {
 		v, ok := byIP[ip]
 		if !ok || len(v.Exploits) != 1 || v.Exploits[0].Level != want.level || v.Checks[0].ID != "PHP2SHELL" || !slices.Equal(v.Exploits[0].Commands, want.commands) {

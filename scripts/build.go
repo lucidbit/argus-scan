@@ -99,25 +99,37 @@ func build() error {
 	return nil
 }
 
+type archived struct {
+	from, to string
+	mode     os.FileMode
+}
+
 func archive(path, binary, executable, sbom string) error {
 	const artexEvidence = "internal/frameworks/catalog/artex/evidence.json"
-	const exploitCatalog, nemesiis, php2shell = "internal/exploits/catalog/README.md", "internal/exploits/catalog/nemesiis/signature.json", "internal/exploits/catalog/php2shell/signature.json"
+	const exploitCatalog = "internal/exploits/catalog/README.md"
+	// Ship every exploit signature, sorted, so the ZIP stays reproducible.
+	signatures, err := filepath.Glob("internal/exploits/catalog/*/signature.json")
+	if err != nil || len(signatures) == 0 {
+		return fmt.Errorf("listing the exploit catalog: %v", err)
+	}
 	out, err := os.Create(path)
 	if err != nil {
 		return err
 	}
 	w := zip.NewWriter(out)
-	for _, file := range []struct {
-		from, to string
-		mode     os.FileMode
-	}{
+	files := []archived{
 		{binary, executable, 0755}, {sbom, "sbom.cdx.json", 0644}, {"README.md", "README.md", 0644}, {"LICENSE", "LICENSE", 0644}, {"NOTICE", "NOTICE", 0644}, {"SECURITY.md", "SECURITY.md", 0644},
 		{"docs/header.png", "docs/header.png", 0644}, {"docs/argus-demo.svg", "docs/argus-demo.svg", 0644},
 		{"docs/usage.md", "docs/usage.md", 0644}, {"docs/detection.md", "docs/detection.md", 0644},
 		{"docs/indicators.md", "docs/indicators.md", 0644}, {artexEvidence, artexEvidence, 0644},
-		{exploitCatalog, exploitCatalog, 0644}, {nemesiis, nemesiis, 0644}, {php2shell, php2shell, 0644},
-		{"CONTRIBUTING.md", "CONTRIBUTING.md", 0644},
-	} {
+		{exploitCatalog, exploitCatalog, 0644}, {"internal/exploits/kev.csv", "internal/exploits/kev.csv", 0644},
+	}
+	for _, s := range signatures {
+		s = filepath.ToSlash(s)
+		files = append(files, archived{s, s, 0644})
+	}
+	files = append(files, archived{"CONTRIBUTING.md", "CONTRIBUTING.md", 0644})
+	for _, file := range files {
 		h := &zip.FileHeader{Name: file.to, Method: zip.Deflate}
 		h.SetMode(file.mode)
 		// A fixed ZIP timestamp permits an independent byte-for-byte build.
