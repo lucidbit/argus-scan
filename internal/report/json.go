@@ -129,10 +129,29 @@ func source(v *detect.Visit) finding {
 	}
 }
 
+// Output is one file of a report directory, as provenance lists it.
+type Output struct {
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"`
+	Bytes  int64  `json:"bytes"`
+}
+
+// JSON writes the full report.
+func JSON(w io.Writer, r *scan.Result) error { return writeJSON(w, r, nil) }
+
+// BundleJSON writes the full report of a report directory, listing the
+// files written before it in provenance.outputs.
+func BundleJSON(w io.Writer, r *scan.Result, outputs []Output) error {
+	if outputs == nil {
+		outputs = []Output{}
+	}
+	return writeJSON(w, r, outputs)
+}
+
 // Encode each retained assessment as a separate value. The JSON encoder
 // buffers its input object, so encoding one whole large report at once
 // would keep both the report and a second serialized copy in memory.
-func JSON(w io.Writer, r *scan.Result) error {
+func writeJSON(w io.Writer, r *scan.Result, outputs []Output) error {
 	out := bufio.NewWriter(w)
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
@@ -152,11 +171,15 @@ func JSON(w io.Writer, r *scan.Result) error {
 		return err
 	}
 	fmt.Fprintf(out, ",\"schema\":%q,\"provenance\":", schema)
-	if err := enc.Encode(map[string]any{
+	provenance := map[string]any{
 		"argus": Version, "rules": "embedded-" + Version, "signed": false,
 		"enrichment": map[string]string{}, "inputs": r.Stats.Files,
 		"selection": r.Selection, "separate_files": r.SeparateFiles,
-	}); err != nil {
+	}
+	if outputs != nil {
+		provenance["outputs"] = outputs
+	}
+	if err := enc.Encode(provenance); err != nil {
 		return err
 	}
 	out.WriteString(",\"coverage\":")

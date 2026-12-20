@@ -3,6 +3,8 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +25,7 @@ import (
 const help = `Usage: argus LOG_OR_FOLDER... [options]
        argus formats detect FILE
        argus show SHA256:LINE FILE
+       argus verify REPORT
        argus selftest
        argus demo [options]
        argus --version
@@ -277,25 +280,30 @@ func checkOutput(path string, files []logs.Input, stdin io.Reader) error {
 }
 
 // Create the report privately and replace the directory entry only after
-// rendering and closing succeed. Never truncate a log through an alias.
-func save(ctx context.Context, path string, render func(io.Writer) error) error {
+// rendering and closing succeed. Never truncate a log through an alias. The
+// digest covers exactly the bytes written.
+func save(ctx context.Context, path string, render func(io.Writer) error) (report.Output, error) {
+	out := report.Output{Name: filepath.Base(path)}
 	file, err := os.CreateTemp(filepath.Dir(path), ".argus-report-*")
 	if err != nil {
-		return err
+		return out, err
 	}
 	defer os.Remove(file.Name())
-	err = render(file)
+	digest := sha256.New()
+	counted := &countingWriter{w: io.MultiWriter(file, digest)}
+	err = render(counted)
 	closeErr := file.Close()
 	if err != nil {
-		return err
+		return out, err
 	}
 	if closeErr != nil {
-		return closeErr
+		return out, closeErr
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return out, err
 	}
-	return os.Rename(file.Name(), path)
+	out.SHA256, out.Bytes = hex.EncodeToString(digest.Sum(nil)), counted.n
+	return out, os.Rename(file.Name(), path)
 }
 
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -321,6 +329,11 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	switch args[0] {
 	case "formats", "show":
 		if err := inspect(ctx, args, stdin, stdout); err != nil {
+			return fail(err)
+		}
+		return 0
+	case "verify":
+		if err := verify(ctx, args, stdout); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -423,8 +436,11 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			return fail(err)
 		}
 	} else if o.output != "" {
-		if err := checkOutput(o.output, protected, stdin); err != nil {
-			return fail(err)
+		// A single report replaces its digest file too.
+		for _, path := range []string{o.output, digestFile(o.output)} {
+			if err := checkOutput(path, protected, stdin); err != nil {
+				return fail(err)
+			}
 		}
 	}
 	machine := o.json || o.jsonl || o.events || o.share
@@ -459,8 +475,12 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		return events.Finish(result)
 	}
+	var written report.Output
 	if o.events && o.output != "" {
-		err = save(ctx, o.output, analyze)
+		written, err = save(ctx, o.output, analyze)
+		if err == nil {
+			err = sidecar(ctx, written, o.output)
+		}
 	} else {
 		err = analyze(stdout)
 	}
@@ -470,7 +490,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return fail(err)
 	}
 	if o.events && o.output != "" {
-		fmt.Fprintln(stderr, "argus: report written to", safe.Text(o.output))
+		fmt.Fprintln(stderr, "argus: report written to", safe.Text(o.output), "(SHA-256 "+written.SHA256+")")
 	}
 	if selftest {
 		if !passesSelfTest(result) {
@@ -494,12 +514,16 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 }
 
 func writeReport(ctx context.Context, result *scan.Result, o options, color bool, stdout, stderr io.Writer) error {
+	var listed []report.Output
 	render := func(w io.Writer) error {
 		if o.share {
 			return report.Share(w, result, o.json || o.jsonl)
 		}
 		if o.jsonl {
 			return report.JSONLines(w, result)
+		}
+		if o.json && listed != nil {
+			return report.BundleJSON(w, result, listed)
 		}
 		if o.json {
 			return report.JSON(w, result)
@@ -514,17 +538,36 @@ func writeReport(ctx context.Context, result *scan.Result, o options, color bool
 	if o.output == "" {
 		return render(stdout)
 	}
-	destination := o.output
+	destination, digest := o.output, ""
+	var all report.Output
 	if o.bundle {
-		if err := bundle(ctx, o.output, result, o.share); err != nil {
+		var err error
+		if listed, all, err = bundle(ctx, o.output, result, o.share); err != nil {
 			return err
 		}
 		destination = filepath.Join(o.output, "report.html")
-	} else if err := save(ctx, o.output, render); err != nil {
-		return err
+	} else {
+		written, err := save(ctx, o.output, render)
+		if err != nil {
+			return err
+		}
+		// An aggregate report stays free of digests. One written earlier
+		// beside the same name no longer describes it.
+		if o.share {
+			if err := os.Remove(digestFile(o.output)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		} else if err := sidecar(ctx, written, o.output); err != nil {
+			return err
+		}
+		digest = " (SHA-256 " + written.SHA256 + ")"
 	}
 	if !o.share {
-		fmt.Fprintln(stderr, "argus: report written to", safe.Text(destination))
+		fmt.Fprintln(stderr, "argus: report written to", safe.Text(destination)+digest)
+	}
+	// One value to note in the case records covers every file.
+	if all.SHA256 != "" {
+		fmt.Fprintf(stderr, "argus: SHA-256 of %s, which lists every file: %s\n", safe.Text(filepath.Join(o.output, all.Name)), all.SHA256)
 	}
 	if t := result.Timeline; t != nil && t.Omitted > 0 {
 		fmt.Fprintf(stderr, "argus: timeline.csv left out %s beyond max_timeline_rows\n", count(t.Omitted, "request"))

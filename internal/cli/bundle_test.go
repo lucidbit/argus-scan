@@ -110,7 +110,7 @@ func TestSharedBundleAndCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := bundle(ctx, filepath.Join(root, "aborted"), &scan.Result{}, false); !errors.Is(err, context.Canceled) {
+	if _, _, err := bundle(ctx, filepath.Join(root, "aborted"), &scan.Result{}, false); !errors.Is(err, context.Canceled) {
 		t.Error(err)
 	}
 	if contents, err := os.ReadDir(root); err != nil || len(contents) != 2 {
