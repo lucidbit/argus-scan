@@ -10,8 +10,11 @@ import (
 // Parsing is the costliest part of reading. Workers parse batches of lines
 // while one consumer handles the results in input order, so counts, line
 // numbers and the order of requests stay those of a serial read.
+// A batch ends at parseBatchLines lines or parseBatchBytes of text, so
+// long lines do not multiply the memory that queued batches hold.
 const (
 	parseBatchLines = 1024
+	parseBatchBytes = 1 << 20
 	maxParseWorkers = 4
 )
 
@@ -29,6 +32,7 @@ type parsedLine struct {
 // before it left.
 type parseBatch struct {
 	start, end Parser
+	bytes      int
 	text       []string
 	out        []parsedLine
 	done       chan struct{}
@@ -164,7 +168,7 @@ func (p *parsePipeline) add(text string, line int, start int64) error {
 	}
 	p.current.text = append(p.current.text, text)
 	p.current.out = append(p.current.out, parsedLine{line: line, start: start})
-	if len(p.current.text) == parseBatchLines {
+	if p.current.bytes += len(text); len(p.current.text) == parseBatchLines || p.current.bytes >= parseBatchBytes {
 		return p.flush()
 	}
 	return nil

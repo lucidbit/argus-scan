@@ -101,6 +101,7 @@ func pipelineParse(t *testing.T, log string) ([]seen, int) {
 // second parse. When a header escapes that check, the consumer parses the
 // batches after it again, and the result is still that of a serial read.
 func TestParallelParseFollowsHeaders(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
 	check := changesState
 	defer func() { changesState = check }()
 	for _, log := range []string{mixedLog(), tsvLog()} {
@@ -153,6 +154,7 @@ type seen struct {
 }
 
 func TestParallelParseMatchesSerial(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
 	log := mixedLog()
 	want := serialParse(log)
 	var got []seen
@@ -195,7 +197,27 @@ func TestSerialParse(t *testing.T) {
 	}
 }
 
+// Long lines end a batch early, so queued batches hold little text.
+func TestParseBatchBounds(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
+	p := Parser{}
+	pipeline := newParsePipeline(&p, func(parsedLine) error { return nil })
+	long := strings.Repeat("x", parseBatchBytes/2)
+	for i := 1; i <= 2; i++ {
+		if err := pipeline.add(long, i, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if pipeline.current != nil {
+		t.Errorf("a batch of %d bytes is still filling", pipeline.current.bytes)
+	}
+	if err := pipeline.finish(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestParallelParseStopsOnError(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
 	stop := errors.New("enough")
 	calls := 0
 	_, err := ReadSelected(context.Background(), []Input{{Path: "-"}}, strings.NewReader(mixedLog()), nil, Selection{}, func(Request) error {

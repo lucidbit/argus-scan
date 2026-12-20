@@ -7,10 +7,12 @@ import (
 	"github.com/lucidbit/argus-scan/internal/logs"
 )
 
-// relayBatch records move between the stages at a time. A few queued
-// batches keep both stages busy without holding many records.
+// relayBatch records, or relayBytes of them, move between the stages at a
+// time. A few queued batches keep both stages busy without holding much
+// memory, even when records are long.
 const (
 	relayBatch  = 512
+	relayBytes  = 1 << 20
 	relayQueued = 8
 )
 
@@ -26,10 +28,11 @@ func relay(ctx context.Context, produce func(context.Context, func(logs.Request)
 	go func() {
 		defer close(batches)
 		batch := make([]logs.Request, 0, relayBatch)
+		size := 0
 		send := func() error {
 			select {
 			case batches <- batch:
-				batch = make([]logs.Request, 0, relayBatch)
+				batch, size = make([]logs.Request, 0, relayBatch), 0
 				return nil
 			case <-stop:
 				return errRelayStopped
@@ -37,7 +40,7 @@ func relay(ctx context.Context, produce func(context.Context, func(logs.Request)
 		}
 		produced = produce(ctx, func(r logs.Request) error {
 			batch = append(batch, r)
-			if len(batch) == relayBatch {
+			if size += weight(r); len(batch) == relayBatch || size >= relayBytes {
 				return send()
 			}
 			return nil

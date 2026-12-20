@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"runtime"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,6 +64,31 @@ func TestRelayKeepsOrderAndStops(t *testing.T) {
 	}
 	if runtime.NumGoroutine() > before {
 		t.Errorf("%d goroutines left", runtime.NumGoroutine()-before)
+	}
+}
+
+// Long records end a relay batch early, so the records between the stages
+// stay within a few batches of bytes, not of counts.
+func TestRelayBoundsBytes(t *testing.T) {
+	var ahead atomic.Int64
+	held := int64(0)
+	err := relay(context.Background(), func(_ context.Context, emit func(logs.Request) error) error {
+		for i := 0; i < 2000; i++ {
+			ahead.Add(1)
+			if err := emit(logs.Request{SourceBytes: 600 << 10}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, func(logs.Request) error {
+		// The producer runs ahead by at most the queued and the filling
+		// batches, of two records each.
+		held = max(held, ahead.Add(-1)+1)
+		time.Sleep(10 * time.Microsecond)
+		return nil
+	})
+	if err != nil || held > 2*(relayQueued+3) {
+		t.Fatalf("%v, %d records held", err, held)
 	}
 }
 
