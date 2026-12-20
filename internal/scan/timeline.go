@@ -23,6 +23,29 @@ import (
 type Watch struct {
 	entries []netip.Prefix
 	labels  []string
+	// single maps a one-address entry to its index, and networks lists the
+	// others, so a long list of addresses costs one lookup per address.
+	single   map[netip.Addr]int
+	networks []int
+}
+
+func (w *Watch) add(p netip.Prefix, label string) {
+	if w.single == nil {
+		w.single = map[netip.Addr]int{}
+	}
+	if p.IsSingleIP() {
+		if _, dup := w.single[p.Addr()]; dup {
+			return
+		}
+		w.single[p.Addr()] = len(w.entries)
+	} else {
+		if slices.ContainsFunc(w.networks, func(i int) bool { return w.entries[i] == p }) {
+			return
+		}
+		w.networks = append(w.networks, len(w.entries))
+	}
+	w.entries = append(w.entries, p)
+	w.labels = append(w.labels, label)
 }
 
 // WatchStat is what the logs showed of one watched entry.
@@ -57,12 +80,8 @@ func ParseWatch(text string) (*Watch, error) {
 			} else if p != p.Masked() {
 				return nil, fmt.Errorf("watched network %q is not canonical", safe.Text(item))
 			}
-			if !slices.Contains(w.entries, p) {
-				if len(w.entries) >= maxWatched {
-					return nil, fmt.Errorf("a watch list holds up to %d entries", maxWatched)
-				}
-				w.entries = append(w.entries, p)
-				w.labels = append(w.labels, item)
+			if w.add(p, item); len(w.entries) > maxWatched {
+				return nil, fmt.Errorf("a watch list holds up to %d entries", maxWatched)
 			}
 		}
 	}
@@ -90,10 +109,7 @@ func (w *Watch) Merge(other *Watch) *Watch {
 		return w
 	}
 	for i, p := range other.entries {
-		if !slices.Contains(w.entries, p) {
-			w.entries = append(w.entries, p)
-			w.labels = append(w.labels, other.labels[i])
-		}
+		w.add(p, other.labels[i])
 	}
 	return w
 }
@@ -132,11 +148,16 @@ func (s *watchState) match(ip string) []int {
 		return nil
 	}
 	a = a.Unmap()
-	for i, p := range s.list.entries {
-		if p.Contains(a) {
+	if i, ok := s.list.single[a]; ok {
+		s.hits = append(s.hits, i)
+	}
+	for _, i := range s.list.networks {
+		if s.list.entries[i].Contains(a) {
 			s.hits = append(s.hits, i)
-			s.stats[i].Addresses++
 		}
+	}
+	for _, i := range s.hits {
+		s.stats[i].Addresses++
 	}
 	return s.hits
 }
@@ -293,9 +314,9 @@ func (t *Timeline) drop() error {
 // Header lists the timeline columns after the finding and watch columns.
 var TimelineHeader = []string{"finding", "watched", "time", "client", "peer", "method", "target", "status", "size", "referer", "user_agent", "user", "observation_point", "application", "source_file", "line"}
 
-// Write passes the timeline to emit in input order, labeling each request
-// with its finding ID. A visit that left the retained findings keeps only
-// its watch label, or is skipped.
+// Write passes the timeline to emit by client and time, labeling each
+// request with its finding ID. A visit that left the retained findings keeps
+// only its watch label, or is skipped.
 func (t *Timeline) Write(emit func([]string) error, findings []triage.Incident) error {
 	if t == nil {
 		return nil

@@ -239,8 +239,11 @@ func parse(args []string) (options, error) {
 			return o, errors.New("--events writes to stdout or a .jsonl file")
 		}
 	}
-	if o.timeline && (!o.bundle || o.share) {
-		return o, errors.New("--timeline writes timeline.csv into a report directory and cannot be combined with --share")
+	if o.timeline && o.share {
+		return o, errors.New("--timeline cannot be combined with --share")
+	}
+	if o.timeline && !o.bundle {
+		return o, errors.New("--timeline writes timeline.csv into a report directory: add -o DIR")
 	}
 	if len(o.paths) == 0 {
 		return o, errors.New("provide at least one log path or - for standard input")

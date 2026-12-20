@@ -86,13 +86,13 @@ By default, Argus prints a terminal summary. `--top N` controls each text list (
 | Output | Example | Contents |
 | --- | --- | --- |
 | Report directory | `-o review` | Self-contained `report.html`, `report.json`, `findings.csv`, `evidence.csv`, `endpoints.csv`, and `lookups.csv` |
-| Timeline | `--timeline -o review` | Adds `timeline.csv`: every request of each listed finding and of the followed addresses, in input order |
+| Timeline | `--timeline -o review` | Adds `timeline.csv`: every request of each listed finding and of the followed addresses, by client in time order |
 | Single file | `-o review.json` | Ranked report in `.json`, `.jsonl`, or `.txt` format |
 | Standard output | `--json` or `--jsonl` | Ranked JSON or JSON Lines, independent of `--top` |
 | Event stream | `--events -o events.jsonl` | Every detected visit and rotation group, followed by a summary |
 | Counts only | `--share -o overview` | Aggregate HTML, JSON, and `summary.csv` without identifying fields, paths, digests, or evidence |
 
-`timeline.csv` lists every request of each finding in the report and of the followed addresses: the finding ID, whether the address was followed, time, client and peer, method, target, status, size, Referer, User-Agent, user, observation point, application, source file and line. Argus keeps these requests in private temporary storage while it scans and removes them afterwards. A finding outside the report's `max_visits` keeps only the requests of followed addresses. Use a fresh directory outside your inputs with `-o` or `--output`. A trailing directory separator always requests a directory. Add `--json` or `--jsonl` to a directory export to also write to standard output. Argus can replace a single file after rendering succeeds. It refuses to overwrite inputs, including aliases.
+`timeline.csv` lists every request of each finding in the report and of the followed addresses: the finding ID, whether the address was followed, time, client and peer, method, target, status, size, Referer, User-Agent, user, observation point, application, source file and line. Rows come by client, each client's requests in UTC time order across all inputs, and the source file and line point back to the original record. Argus keeps these requests in private temporary storage while it scans and removes them afterwards. A finding outside the report's `max_visits` keeps only the requests of followed addresses. Use a fresh directory outside your inputs with `-o` or `--output`. A trailing directory separator always requests a directory. Add `--json` or `--jsonl` to a directory export to also write to standard output. Argus can replace a single file after rendering succeeds. It refuses to overwrite inputs, including aliases.
 
 ### JSON Lines and SIEM imports
 

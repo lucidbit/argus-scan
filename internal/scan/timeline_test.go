@@ -88,7 +88,8 @@ func TestWatchListTallies(t *testing.T) {
 		`198.51.100.3 - - [10/Nov/2026:10:00:00 +0000] "GET /x HTTP/1.1" 200 10 "-" "Mozilla/5.0"`,
 		`198.51.100.4 - - [10/Nov/2026:10:05:00 +0000] "GET /etc/passwd?f=../../../../etc/passwd HTTP/1.1" 200 10 "-" "curl/8"`,
 	}, "\n")
-	w, err := ParseWatch("192.0.2.10, 198.51.100.0/24\n203.0.113.250 # never\n2001:db8:dead::/48")
+	// An address inside a watched network counts for both entries.
+	w, err := ParseWatch("192.0.2.10, 198.51.100.0/24\n203.0.113.250 # never\n2001:db8:dead::/48\n198.51.100.4 192.0.2.10/32")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,6 +107,12 @@ func TestWatchListTallies(t *testing.T) {
 	if s := got["198.51.100.0/24"]; !s.Seen || s.Requests != 2 || s.Addresses != 2 || s.Flagged != 1 {
 		t.Errorf("network: %+v", s)
 	}
+	if s := got["198.51.100.4"]; !s.Seen || s.Requests != 1 || s.Addresses != 1 || s.Flagged != 1 {
+		t.Errorf("address in a network: %+v", s)
+	}
+	if len(got) != 5 {
+		t.Errorf("192.0.2.10/32 repeats 192.0.2.10: %d entries", len(got))
+	}
 	for _, never := range []string{"203.0.113.250", "2001:db8:dead::/48"} {
 		if s := got[never]; s.Seen || s.Requests != 0 || s.First != nil {
 			t.Errorf("%s: %+v", never, s)
@@ -115,5 +122,16 @@ func TestWatchListTallies(t *testing.T) {
 		if _, err := ParseWatch(bad); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
+	}
+	// The limit counts distinct entries, so repeats of a full list pass.
+	var full strings.Builder
+	for i := range maxWatched {
+		fmt.Fprintf(&full, "10.%d.%d.%d\n", i>>16, i>>8&255, i&255)
+	}
+	if _, err := ParseWatch(full.String() + "10.0.0.0\n"); err != nil {
+		t.Errorf("a full list with a repeat: %v", err)
+	}
+	if _, err := ParseWatch(full.String() + "10.255.0.0\n"); err == nil {
+		t.Error("accepted more than the limit")
 	}
 }

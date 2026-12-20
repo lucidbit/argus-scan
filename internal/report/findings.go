@@ -129,10 +129,11 @@ func HTML(w io.Writer, r *scan.Result, share bool) error {
 	return htmlReport.Execute(w, data)
 }
 
-// Avoid spreadsheet formula interpretation after leading whitespace.
+// Avoid spreadsheet formula interpretation after leading whitespace. A
+// lone "-", which logs write for a missing header, is no formula.
 func cell(value string) string {
 	v := strings.TrimSpace(value)
-	if v != "" && strings.ContainsRune("=+-@", rune(v[0])) {
+	if v != "" && v != "-" && strings.ContainsRune("=+-@", rune(v[0])) {
 		return "'" + value
 	}
 	return value

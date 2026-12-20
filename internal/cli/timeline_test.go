@@ -50,7 +50,8 @@ func TestTimelineAndFollowedAddresses(t *testing.T) {
 	for _, row := range rows[1:] {
 		switch row[3] {
 		case "198.51.100.7":
-			if row[0] != "F-0001" || row[1] != "" || !strings.HasPrefix(row[10], "'=") {
+			// A formula is escaped, and the "-" of a missing Referer stays as logged.
+			if row[0] != "F-0001" || row[1] != "" || !strings.HasPrefix(row[10], "'=") || row[9] != "-" {
 				t.Errorf("flagged row %v", row)
 			}
 		case "192.0.2.10":
@@ -88,9 +89,18 @@ func TestTimelineAndFollowedAddresses(t *testing.T) {
 	if !strings.Contains(text, "1 of 2 followed addresses and networks seen.") || !strings.Contains(text, "203.0.113.250.") {
 		t.Errorf("terminal report: %s", text)
 	}
-	for _, args := range [][]string{{logPath, "--timeline"}, {logPath, "--timeline", "-o", "x.json"}, {logPath, "--timeline", "--share", "-o", filepath.Join(dir, "s")}, {logPath, "--ip", "192.0.2.1/8"}} {
-		if code, _, _ := invoke("", args...); code != 1 {
-			t.Errorf("%v: exit %d", args, code)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{logPath, "--timeline"}, "add -o DIR"},
+		{[]string{logPath, "--timeline", "-o", "x.json"}, "add -o DIR"},
+		// --share keeps its error messages generic.
+		{[]string{logPath, "--timeline", "--share", "-o", filepath.Join(dir, "s")}, "operation failed"},
+		{[]string{logPath, "--ip", "192.0.2.1/8"}, "not canonical"},
+	} {
+		if code, _, diag := invoke("", tc.args...); code != 1 || !strings.Contains(diag, tc.want) {
+			t.Errorf("%v: exit %d, %q, want %q", tc.args, code, diag, tc.want)
 		}
 	}
 }
