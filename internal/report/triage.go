@@ -143,7 +143,7 @@ func (p *printer) coverage(r *scan.Result) {
 	if r.Stats.MissingStatus+r.Stats.MissingSize > 0 {
 		p.row("Outcomes", fmt.Sprintf("Missing status on %s observations and size on %s. Response and volume checks require these fields.", safe.Count(r.Stats.MissingStatus), safe.Count(r.Stats.MissingSize)))
 	}
-	if !r.SeparateFiles && r.Stats.MissingHost > 0 && len(r.Stats.Files) > 1 {
+	if !r.SeparateFiles && r.Stats.MissingHost > 0 && r.Stats.LogFiles() > 1 {
 		p.row("Scope", plural(r.Stats.MissingHost, "request")+" without a host. Use --separate-files for unrelated logs.")
 	}
 	if r.Review.CatchAll > 0 {

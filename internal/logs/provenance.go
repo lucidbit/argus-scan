@@ -90,7 +90,7 @@ func identifier(m fields) (string, string) {
 			}
 		}
 	} else {
-		kind, value = "request", m.get("request_id", "http_x_request_id", "cs(x-request-id)")
+		kind, value = "request", m.get("request_id", "http_x_request_id", "cs(x-request-id)", "http.request.id")
 	}
 	if len(value) == 0 || len(value) > 128 || strings.ContainsAny(value, " \t\n\r") {
 		return "", ""
@@ -106,7 +106,8 @@ func (r *Request) ObservedPeer() string {
 }
 func (r *Request) AtEdge() bool {
 	switch r.Point {
-	case "edge", "waf", "alb", "cloudfront", "aws-elb", "haproxy", "iis-httperr", "cdn", "load_balancer", "load-balancer":
+	case "edge", "waf", "alb", "cloudfront", "aws-elb", "haproxy", "iis-httperr", "cdn", "load_balancer", "load-balancer",
+		"gcp-lb", "azure-front-door", "azure-cdn", "azure-app-gateway":
 		return true
 	}
 	return false

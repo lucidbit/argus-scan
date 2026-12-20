@@ -102,7 +102,7 @@ func Findings(w io.Writer, r *scan.Result, color, details bool) error {
 	p := printer{color: color}
 	p.add("")
 	s := r.Stats
-	scanned := plural(len(s.Files), "log file") + ": " + plural(s.Requests, "request") + " from " + plural(r.Addresses, "IP address")
+	scanned := plural(s.LogFiles(), "log file") + ": " + plural(s.Requests, "request") + " from " + plural(r.Addresses, "IP address")
 	if s.Lines > s.Requests {
 		scanned += " (" + plural(s.Lines, "line") + " read)"
 	}
