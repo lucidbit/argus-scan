@@ -118,7 +118,7 @@ The table describes the defaults. See [optional settings](#optional-settings) to
 
 ## Known exploits
 
-Argus names known exploits from an [embedded signature catalog](../internal/exploits/catalog/README.md). A signature reads the logged method, path, query, User-Agent and Referer. It reads the target after undoing what IIS, HTTP.sys, proxies and the log parser did to it: percent and `%uNNNN` encoding up to two levels deep, plus signs for spaces, Windows-1252 bytes and mojibake from ANSI logs, and fullwidth characters. A signature can also read the target as logged, when the encoding itself is the evidence. Each signature lists its sources and ships the requests its tests must classify.
+Argus names known exploits from an [embedded signature catalog](../internal/exploits/catalog/README.md). A signature reads the logged method, path, query, User-Agent and Referer. It reads the target after undoing what IIS, HTTP.sys, proxies and the log parser did to it: percent and `%uNNNN` encoding up to two levels deep, plus signs for spaces, Windows-1252 bytes and mojibake from ANSI logs, fullwidth characters and repeated slashes in the path. A signature can also read the target as logged, when the encoding itself is the evidence. Each signature lists its sources and ships the requests its tests must classify.
 
 A request that carries the exploit is an **exploit attempt** and gets a high-severity check named after the signature. A request that tests for the weakness, or carries an incomplete exploit, is a **probe** and gets a medium-severity check. Many exploits put their payload in the request body, which access logs omit. When the application's own clients use the same method and endpoint, the signature reports a probe, because the log cannot tell them apart. The named check replaces `REQUEST-EXPLOIT` for that request. Other request checks, such as `REQUEST-PATH-TRAVERSAL`, still apply.
 
@@ -127,12 +127,13 @@ Each signature lists the origin statuses that mean an attempt **likely** or **po
 A CVE in the [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) (KEV) catalog is marked `CISA KEV`, with `ransomware` when CISA knows of its use in ransomware campaigns. The marks come from an embedded snapshot of the catalog, version 2026.12.18, and do not change any rating. Argus never downloads the catalog. The [catalog guide](../internal/exploits/catalog/README.md#refreshing-the-kev-snapshot) explains how to refresh the snapshot.
 
 ### Catalog
-
 | Signature | Check | CVEs | In CISA KEV | Reports |
 |---|---|---|---|---|
 | ADSelfService Plus bypass | `ADSELFSERVICE-BYPASS` | CVE-2021-40539 | Yes, 2021-11-03, ransomware | exploit |
 | Apache HTTP Server traversal | `APACHE-TRAVERSAL` | CVE-2021-41773, CVE-2021-42013 | Yes, 2021-11-03, ransomware | exploit |
+| Apache mod_proxy socket SSRF | `APACHE-PROXY-SSRF` | CVE-2021-40438 | Yes, 2021-12-01, ransomware | exploit |
 | Check Point file read | `CHECKPOINT-FILE-READ` | CVE-2024-24919 | Yes, 2024-05-30, ransomware | probe |
+| Cisco ASA web services traversal | `CISCO-ASA-TRAVERSAL` | CVE-2020-3452 | Yes, 2021-11-03 | exploit |
 | Cisco IOS XE web UI | `CISCO-IOSXE-WEBUI` | CVE-2023-20198 | Yes, 2023-10-16 | exploit and probe |
 | Citrix ADC code injection | `CITRIX-ADC-FORMSSSO` | CVE-2023-3519 | Yes, 2023-07-19, ransomware | exploit and probe |
 | Citrix ADC path traversal | `CITRIX-ADC-TRAVERSAL` | CVE-2019-19781 | Yes, 2021-11-03, ransomware | exploit and probe |
@@ -148,16 +149,21 @@ A CVE in the [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/known-e
 | F5 TMUI traversal | `F5-TMUI-TRAVERSAL` | CVE-2020-5902 | Yes, 2021-11-03, ransomware | exploit |
 | FortiOS admin API bypass | `FORTIOS-AUTH-BYPASS` | CVE-2022-40684 | Yes, 2022-10-11, ransomware | exploit and probe |
 | FortiOS SSL VPN traversal | `FORTIOS-TRAVERSAL` | CVE-2018-13379 | Yes, 2021-11-03, ransomware | exploit |
+| FortiWeb path traversal | `FORTIWEB-TRAVERSAL` | CVE-2025-64446 | Yes, 2025-11-14 | exploit |
 | GeoServer eval injection | `GEOSERVER-EVAL` | CVE-2024-36401 | Yes, 2024-07-15 | exploit |
 | GoAnywhere license deserialization | `GOANYWHERE-LICENSE` | CVE-2023-0669 | Yes, 2023-02-10, ransomware | exploit and probe |
 | GoAnywhere setup bypass | `GOANYWHERE-SETUP` | CVE-2024-0204 | No | exploit and probe |
+| Grafana plugin traversal | `GRAFANA-TRAVERSAL` | CVE-2021-43798 | Yes, 2025-10-09 | exploit |
 | Ivanti Connect Secure | `IVANTI-CS-BYPASS` | CVE-2023-46805, CVE-2024-21887 | Yes, 2024-01-10, ransomware | exploit |
+| Ivanti EPMM expression injection | `IVANTI-EPMM-EL` | CVE-2025-4427, CVE-2025-4428 | Yes, 2025-05-19 | exploit |
 | Ivanti SAML SSRF | `IVANTI-SAML-SSRF` | CVE-2024-21893 | Yes, 2024-01-31, ransomware | probe |
 | Joomla API disclosure | `JOOMLA-API-LEAK` | CVE-2023-23752 | Yes, 2024-01-08 | exploit |
 | Langflow code validation | `LANGFLOW-VALIDATE` | CVE-2025-3248 | Yes, 2025-05-05, ransomware | probe |
+| Laravel Ignition solution | `LARAVEL-IGNITION` | CVE-2021-3129 | Yes, 2023-09-18, ransomware | exploit and probe |
 | MOVEit Transfer | `MOVEIT-TRANSFER` | CVE-2023-34362 | Yes, 2023-06-02, ransomware | exploit |
 | NemesIIS | `NEMESIIS` | CVE-2026-142748 | Yes, 2026-12-09, ransomware | exploit and probe |
-| OFBiz authentication bypass | `OFBIZ-AUTH-BYPASS` | CVE-2023-51467, CVE-2023-49070 | No | exploit and probe |
+| OFBiz authentication bypass | `OFBIZ-AUTH-BYPASS` | CVE-2023-51467, CVE-2023-49070, CVE-2024-38856 | Yes, 2024-08-27 | exploit and probe |
+| Openfire setup bypass | `OPENFIRE-SETUP-BYPASS` | CVE-2023-32315 | Yes, 2023-08-24 | exploit |
 | Oracle EBS Configurator | `ORACLE-EBS` | CVE-2025-61882 | Yes, 2025-10-06, ransomware | exploit and probe |
 | OWASSRF | `OWASSRF` | CVE-2022-41080, CVE-2022-41082 | Yes, 2022-09-30, ransomware | exploit |
 | PAN-OS management bypass | `PANOS-MGMT-BYPASS` | CVE-2024-0012, CVE-2024-9474 | Yes, 2024-11-18, ransomware | exploit |
@@ -177,6 +183,8 @@ A CVE in the [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/known-e
 | TeamCity JSP bypass | `TEAMCITY-JSP-BYPASS` | CVE-2024-27198 | Yes, 2024-03-07, ransomware | exploit |
 | TeamCity token bypass | `TEAMCITY-RPC2` | CVE-2023-42793 | Yes, 2023-10-04, ransomware | exploit |
 | Telerik RadAsyncUpload | `TELERIK-RAU` | CVE-2019-18935, CVE-2017-11317 | Yes, 2021-11-03, ransomware | probe |
+| ThinkPHP controller injection | `THINKPHP-RCE` | CVE-2018-20062, CVE-2019-9082 | Yes, 2021-11-03 | exploit and probe |
+| vBulletin widget_php injection | `VBULLETIN-WIDGET-PHP` | CVE-2019-16759, CVE-2020-17496 | Yes, 2021-11-03 | exploit and probe |
 | vCenter OVA upload | `VCENTER-UPLOADOVA` | CVE-2021-21972 | Yes, 2021-11-03, ransomware | exploit and probe |
 | vCenter vSAN plugin | `VCENTER-VSAN` | CVE-2021-21985 | Yes, 2021-11-03, ransomware | exploit and probe |
 | WebLogic console bypass | `WEBLOGIC-CONSOLE` | CVE-2020-14882, CVE-2020-14750 | Yes, 2021-11-03 | exploit |
