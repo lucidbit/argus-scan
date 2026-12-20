@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bufio"
 	"bytes"
@@ -50,6 +51,30 @@ func isZip(head []byte) bool {
 	return bytes.HasPrefix(head, []byte("PK\x03\x04")) || bytes.HasPrefix(head, []byte("PK\x05\x06"))
 }
 
+// isTar reports a POSIX or GNU tar header: the ustar magic and a matching
+// header checksum, so that no text file passes for one.
+func isTar(head []byte) bool {
+	if len(head) < 512 || !bytes.Equal(head[257:262], []byte("ustar")) {
+		return false
+	}
+	field := bytes.TrimRight(bytes.TrimSpace(head[148:156]), "\x00")
+	want := int64(0)
+	for _, c := range bytes.TrimSpace(field) {
+		if c < '0' || c > '7' {
+			return false
+		}
+		want = want*8 + int64(c-'0')
+	}
+	sum := int64(0)
+	for i, c := range head[:512] {
+		if i >= 148 && i < 156 {
+			c = ' '
+		}
+		sum += int64(c)
+	}
+	return len(field) > 0 && sum == want
+}
+
 // decompress returns the text of a stream, decompressing it when its first
 // bytes show a known format.
 func decompress(r *bufio.Reader) (*bufio.Reader, func(), error) {
@@ -97,8 +122,14 @@ type unit struct {
 type opened struct {
 	text    *bufio.Reader
 	counted *countingReader
-	archive *zip.Reader
+	archive archive
 	close   func()
+}
+
+// archive lists the regular files of a zip or tar archive in archive order,
+// as units below parent.
+type archive interface {
+	members(parent unit) ([]unit, error)
 }
 
 // openUnit opens a unit, passing its bytes through digest. A zip archive is
@@ -115,8 +146,19 @@ func openUnit(ctx context.Context, u unit, remaining *int64, digest io.Writer) (
 		raw.Close()
 		return nil, err
 	}
+	// A tar header needs 512 bytes. Look only at those already read, so that
+	// an idle pipe with a few short lines does not block.
 	head, _ := text.Peek(4)
-	if !isZip(head) {
+	if text.Buffered() >= 512 {
+		head, _ = text.Peek(512)
+	}
+	kind := ""
+	switch {
+	case isZip(head):
+		kind = "zip"
+	case isTar(head):
+		kind = "tar"
+	default:
 		return &opened{text: text, counted: counted, close: func() { closeText(); raw.Close() }}, nil
 	}
 	if u.depth >= maxArchiveDepth {
@@ -124,36 +166,53 @@ func openUnit(ctx context.Context, u unit, remaining *int64, digest io.Writer) (
 		raw.Close()
 		return nil, fmt.Errorf("archives nested more than %d deep", maxArchiveDepth)
 	}
-	o := &opened{counted: counted}
+	data, size, cleanup, err := randomAccess(u, raw, br, text, counted, closeText, remaining)
+	if err != nil {
+		return nil, err
+	}
+	o := &opened{counted: counted, close: cleanup}
+	switch kind {
+	case "zip":
+		z, err := zip.NewReader(data, size)
+		if err != nil {
+			cleanup()
+			return nil, fmt.Errorf("reading zip archive: %w", err)
+		}
+		registerMethods(z)
+		o.archive = zipArchive{z}
+	case "tar":
+		o.archive = tarArchive{data, size}
+	}
+	return o, ctx.Err()
+}
+
+// randomAccess gives an archive's bytes the random access that its members
+// need. A file on disk is read in place after it is hashed. An archive
+// inside a compressed stream or another archive is spooled to temporary
+// storage, which counts against the expansion budget.
+func randomAccess(u unit, raw io.ReadCloser, br, text *bufio.Reader, counted *countingReader, closeText func(), remaining *int64) (io.ReaderAt, int64, func(), error) {
 	if u.disk != "" && text == br {
-		// A zip file on disk: hash it, then read its directory in place.
 		if _, err := io.Copy(io.Discard, br); err != nil {
 			raw.Close()
-			return nil, err
+			return nil, 0, nil, err
 		}
 		file, ok := raw.(*os.File)
 		if !ok {
 			raw.Close()
-			return nil, errors.New("archive is not a file")
+			return nil, 0, nil, errors.New("archive is not a file")
 		}
 		info, err := file.Stat()
-		if err == nil {
-			o.archive, err = zip.NewReader(file, info.Size())
-		}
 		if err != nil {
 			raw.Close()
-			return nil, fmt.Errorf("reading zip archive: %w", err)
+			return nil, 0, nil, err
 		}
-		registerMethods(o.archive)
-		o.close = func() { raw.Close() }
-		return o, nil
+		return file, info.Size(), func() { raw.Close() }, nil
 	}
-	// A zip inside a stream needs random access: spool it.
 	spool, err := os.CreateTemp("", "argus-archive-*")
 	if err != nil {
 		closeText()
 		raw.Close()
-		return nil, err
+		return nil, 0, nil, err
 	}
 	cleanup := func() {
 		spool.Close()
@@ -170,17 +229,11 @@ func openUnit(ctx context.Context, u unit, remaining *int64, digest io.Writer) (
 	if err != nil || *remaining < 0 {
 		cleanup()
 		if *remaining < 0 {
-			return nil, errExpanded
+			return nil, 0, nil, errExpanded
 		}
-		return nil, err
+		return nil, 0, nil, err
 	}
-	if o.archive, err = zip.NewReader(spool, n); err != nil {
-		cleanup()
-		return nil, fmt.Errorf("reading zip archive: %w", err)
-	}
-	registerMethods(o.archive)
-	o.close = cleanup
-	return o, ctx.Err()
+	return spool, n, cleanup, nil
 }
 
 // Zip compression methods beyond the store and deflate that archive/zip
@@ -214,9 +267,9 @@ func registerMethods(z *zip.Reader) {
 	})
 }
 
-// members lists the regular files of an archive in archive order, as units
-// below parent.
-func members(parent unit, z *zip.Reader) ([]unit, error) {
+type zipArchive struct{ *zip.Reader }
+
+func (z zipArchive) members(parent unit) ([]unit, error) {
 	if len(z.File) > maxArchiveMembers {
 		return nil, fmt.Errorf("archive has more than %d members", maxArchiveMembers)
 	}
@@ -241,6 +294,49 @@ func members(parent unit, z *zip.Reader) ([]unit, error) {
 			size: int64(min(f.CompressedSize64, 1<<62)), open: open, depth: parent.depth + 1})
 	}
 	return out, nil
+}
+
+type tarArchive struct {
+	data io.ReaderAt
+	size int64
+}
+
+// members walks the tar headers. A regular member's bytes follow its header
+// unchanged, so each member reads as a section of the archive. Links,
+// directories and devices hold no log text.
+func (t tarArchive) members(parent unit) ([]unit, error) {
+	section := io.NewSectionReader(t.data, 0, t.size)
+	tr := tar.NewReader(section)
+	var out []unit
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return out, fmt.Errorf("reading tar archive: %w", err)
+		}
+		if !h.FileInfo().Mode().IsRegular() {
+			continue
+		}
+		if len(out) >= maxArchiveMembers {
+			return nil, fmt.Errorf("archive has more than %d members", maxArchiveMembers)
+		}
+		offset, err := section.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return out, err
+		}
+		size, sparse := h.Size, h.Typeflag == tar.TypeGNUSparse || h.PAXRecords["GNU.sparse.map"] != "" || h.PAXRecords["GNU.sparse.major"] != ""
+		open := func() (io.ReadCloser, error) {
+			if sparse {
+				return nil, errors.New("sparse archive members are not supported. Extract the archive first")
+			}
+			return io.NopCloser(io.NewSectionReader(t.data, offset, size)), nil
+		}
+		name := strings.TrimPrefix(h.Name, "./")
+		out = append(out, unit{path: parent.path + MemberSeparator + name, name: parent.name + MemberSeparator + name,
+			size: size, open: open, depth: parent.depth + 1})
+	}
 }
 
 // inputUnit makes the unit of an input. Standard input is wrapped so that
@@ -283,7 +379,7 @@ func findMember(ctx context.Context, in Input, stdin io.Reader, remaining *int64
 			release()
 			return unit{}, nil, errNotFound
 		}
-		list, err := members(u, o.archive)
+		list, err := o.archive.members(u)
 		if err != nil {
 			release()
 			return unit{}, nil, err

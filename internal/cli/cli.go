@@ -41,8 +41,9 @@ Use --details to review the reason. Shared IPs and scripts can look similar.
   argus logs --json
   argus demo
 
-Read files, folders, rotated logs, gzip or bzip2 archives, or - for stdin.
-Syslog-wrapped lines, cloud JSON, ECS exports and headered CSV or TSV work too.
+Read files, folders, rotated logs, gzip, bzip2, xz or Zstandard files, ZIP
+or tar archives, or - for stdin. Syslog-wrapped lines, cloud JSON, ECS
+exports and headered CSV or TSV work too.
 Use one application per run if hostnames are missing.
 
   --details          show reasons, source lines and next checks

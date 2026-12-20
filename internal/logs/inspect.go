@@ -83,7 +83,7 @@ func Inspect(ctx context.Context, src Input, stdin io.Reader) (Sample, error) {
 		if o.archive == nil {
 			return sample(o)
 		}
-		list, err := members(u, o.archive)
+		list, err := o.archive.members(u)
 		if err != nil {
 			return err
 		}

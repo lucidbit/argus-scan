@@ -208,7 +208,7 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 		defer o.close()
 		if o.archive != nil {
 			// The archive's own entry precedes its members.
-			list, err := members(u, o.archive)
+			list, err := o.archive.members(u)
 			f.SHA256, f.Members = fmt.Sprintf("%x", hash.Sum(nil)), len(list)
 			stats.Files = append(stats.Files, f)
 			if err != nil {

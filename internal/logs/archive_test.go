@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bufio"
 	"bytes"
@@ -289,4 +290,133 @@ func decodeFixture(t *testing.T, data []byte) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+type tarEntry struct {
+	header tar.Header
+	data   []byte
+}
+
+func tarOf(t *testing.T, entries ...tarEntry) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	w := tar.NewWriter(&out)
+	for _, e := range entries {
+		h := e.header
+		if h.Typeflag == 0 {
+			h.Typeflag = tar.TypeReg
+		}
+		if h.Typeflag == tar.TypeReg {
+			h.Size = int64(len(e.data))
+		}
+		if h.Mode == 0 {
+			h.Mode = 0o644
+		}
+		if err := w.WriteHeader(&h); err != nil {
+			t.Fatal(err)
+		}
+		w.Write(e.data)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// Evidence collectors on Unix hosts write tar archives, often compressed.
+// Each regular member reads as its own file with its own digest.
+func TestTarArchives(t *testing.T) {
+	dir := t.TempDir()
+	web1, web2 := logLines("192.0.2", 300), logLines("198.18.0", 200)
+	long := "var/log/nginx/" + strings.Repeat("a", 120) + "/access.log"
+	archive := tarOf(t,
+		tarEntry{tar.Header{Name: "./var/log/nginx/", Typeflag: tar.TypeDir}, nil},
+		tarEntry{tar.Header{Name: "./var/log/nginx/access.log"}, web1},
+		tarEntry{tar.Header{Name: "var/log/nginx/current", Typeflag: tar.TypeSymlink, Linkname: "access.log"}, nil},
+		tarEntry{tar.Header{Name: long, Format: tar.FormatPAX}, web2},
+		tarEntry{tar.Header{Name: "var/log/nginx/access.log.2.gz"}, gz(web2)},
+	)
+	plain := filepath.Join(dir, "triage.tar")
+	compressed := filepath.Join(dir, "triage.tar.gz")
+	os.WriteFile(plain, archive, 0o600)
+	os.WriteFile(compressed, gz(archive), 0o600)
+	for _, path := range []string{plain, compressed} {
+		stats, got := read(t, nil, path)
+		base := filepath.Base(path)
+		want := map[string]struct {
+			requests, members int
+			sha               string
+		}{
+			base:                                     {0, 3, digest(map[string][]byte{plain: archive, compressed: gz(archive)}[path])},
+			base + "!/var/log/nginx/access.log":      {300, 0, digest(web1)},
+			base + "!/" + long:                       {200, 0, digest(web2)},
+			base + "!/var/log/nginx/access.log.2.gz": {200, 0, digest(gz(web2))},
+		}
+		if len(stats.Files) != len(want) || stats.Requests != 700 || len(stats.Errors) != 0 {
+			t.Fatalf("%s: %d files, %d requests, errors %v", base, len(stats.Files), stats.Requests, stats.Errors)
+		}
+		for _, f := range stats.Files {
+			rel := strings.TrimPrefix(f.Path, dir+"/")
+			if w, ok := want[rel]; !ok || f.Requests != w.requests || f.Members != w.members || f.SHA256 != w.sha {
+				t.Errorf("%s: %+v, want %+v", rel, f, w)
+			}
+		}
+		if got[0].File != base+"!/var/log/nginx/access.log" || got[0].Line != 1 {
+			t.Errorf("%s: first record %s line %d", base, got[0].File, got[0].Line)
+		}
+		line, err := VerifiedLine(context.Background(), Input{Path: path + "!/var/log/nginx/access.log"}, nil, digest(web1), 3)
+		if err != nil || !strings.Contains(line, "/z/2 ") {
+			t.Errorf("%s: verified line %q %v", base, line, err)
+		}
+	}
+	// A tar inside a zip is spooled like a nested zip.
+	outer := filepath.Join(dir, "outer.zip")
+	os.WriteFile(outer, zipOf(t, member{"host1/triage.tar.gz", gz(archive)}), 0o600)
+	if stats, _ := read(t, nil, outer); stats.Requests != 700 || len(stats.Errors) != 0 {
+		t.Errorf("tar in zip: %d requests, %v", stats.Requests, stats.Errors)
+	}
+	leftovers, _ := filepath.Glob(filepath.Join(os.TempDir(), "argus-archive-*"))
+	if len(leftovers) != 0 {
+		t.Errorf("spooled archives left behind: %v", leftovers)
+	}
+}
+
+func TestTarDetection(t *testing.T) {
+	archive := tarOf(t, tarEntry{tar.Header{Name: "a.log"}, logLines("192.0.2", 20)})
+	if !isTar(archive) {
+		t.Fatal("tar not detected")
+	}
+	damaged := bytes.Clone(archive)
+	damaged[0] ^= 1
+	if isTar(damaged) {
+		t.Error("header with a wrong checksum read as tar")
+	}
+	text := bytes.Repeat([]byte("x"), 600)
+	copy(text[257:], "ustar")
+	if isTar(text) || isTar(archive[:300]) {
+		t.Error("text read as tar")
+	}
+	// A sparse member cannot be read as one section, so it is refused. An
+	// old GNU sparse header is a regular header with type S and the real
+	// size at offset 483.
+	sparse := tarOf(t, tarEntry{tar.Header{Name: "s.log", Format: tar.FormatGNU}, nil})
+	sparse[156] = 'S'
+	copy(sparse[483:495], "00000000012\x00")
+	copy(sparse[148:156], "        ")
+	sum := 0
+	for _, c := range sparse[:512] {
+		sum += int(c)
+	}
+	copy(sparse[148:156], fmt.Sprintf("%06o\x00 ", sum))
+	path := filepath.Join(t.TempDir(), "sparse.tar")
+	os.WriteFile(path, sparse, 0o600)
+	stats, _ := read(t, nil, path)
+	if len(stats.Errors) != 1 {
+		t.Errorf("sparse member: %v", stats.Errors)
+	}
+	for _, msg := range stats.Errors {
+		if !strings.Contains(msg, "sparse") {
+			t.Errorf("sparse member: %q", msg)
+		}
+	}
 }

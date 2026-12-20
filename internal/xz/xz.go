@@ -174,7 +174,7 @@ func (z *Reader) blockHeader(size byte) error {
 		return errFormat
 	}
 	if filters := int(flags&0x03) + 1; filters != 1 {
-		return errors.New("xz: only the LZMA2 filter is supported")
+		return errors.New("xz: only the LZMA2 filter is supported. Decompress the file with xz -d first")
 	}
 	id, k, err := varint(body)
 	if err != nil {
