@@ -134,7 +134,7 @@ func (f fields) get(keys ...string) string {
 // Nested objects become dotted keys, such as http.request.method, to a
 // bounded depth. An Elasticsearch hit's _source holds the record itself.
 const (
-	maxJSONKeys  = 256
+	maxJSONKeys  = 1024
 	maxJSONDepth = 4
 )
 

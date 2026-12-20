@@ -1,44 +1,65 @@
 package logs
 
 import (
-	"encoding/csv"
 	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // SIEM and spreadsheet exports write a header row and one record per line,
 // separated by commas or tabs. A header is accepted only when its names
 // identify a time, a client address and a request target. Other columns
-// are ignored.
-var columnNames = func() map[string]string {
-	m := map[string]string{}
+// are ignored. Each field lists its names from the most to the least
+// specific. When several columns name one field, the most specific wins,
+// such as source.ip over client.ip in an Elastic export.
+var columnNames = func() map[string]column {
+	m := map[string]column{}
 	for field, names := range map[string][]string{
-		"timestamp":       {"_time", "time", "timestamp", "@timestamp", "datetime", "date_time", "event_time", "eventtime", "ts", "time_iso8601", "time_local", "timegenerated"},
-		"client_ip":       {"clientip", "client_ip", "c_ip", "cip", "src_ip", "srcip", "source_ip", "source.ip", "client.ip", "remote_addr", "remote_ip", "remoteip", "ip", "client", "client_address", "clientaddress", "src"},
-		"method":          {"method", "http_method", "httpmethod", "request_method", "requestmethod", "cs_method", "csmethod", "verb", "http.request.method"},
-		"url":             {"uri", "url", "request_uri", "requesturi", "request_url", "requesturl", "url.original", "url.full", "target", "cs_uri"},
-		"path":            {"path", "uri_path", "url_path", "url.path", "cs_uri_stem", "csuristem"},
-		"query":           {"query", "uri_query", "url_query", "url.query", "query_string", "cs_uri_query", "csuriquery", "requestquery"},
-		"status":          {"status", "status_code", "statuscode", "http_status", "httpstatus", "httpstatuscode", "sc_status", "scstatus", "response_code", "http.response.status_code"},
-		"bytes":           {"bytes", "bytes_sent", "body_bytes_sent", "response_size", "responsesize", "sc_bytes", "scbytes", "sentbytes", "size", "bytes_out", "response_bytes", "responsebytes", "http.response.body.bytes"},
-		"user_agent":      {"useragent", "user_agent", "http_user_agent", "cs_user_agent", "csuseragent", "ua", "agent", "user_agent.original"},
-		"referer":         {"referer", "referrer", "http_referer", "cs_referer", "csreferer", "http.request.referrer"},
-		"host":            {"host", "hostname", "http_host", "cs_host", "cshost", "vhost", "server_name", "site", "domain", "url.domain"},
-		"user":            {"user", "username", "user_name", "remote_user", "cs_username", "csusername", "user.name"},
+		"timestamp":       {"timegenerated", "@timestamp", "_time", "timestamp", "time_iso8601", "datetime", "date_time", "event_time", "eventtime", "time_local", "time", "ts"},
+		"peer_ip":         {"socketip", "socket_ip"},
+		"client_ip":       {"clientip", "client_ip", "c_ip", "cip", "src_ip", "srcip", "source_ip", "source.ip", "client.ip", "remote_addr", "remote_ip", "remoteip", "client_address", "clientaddress", "ip", "client", "src"},
+		"method":          {"http.request.method", "method", "http_method", "httpmethod", "request_method", "requestmethod", "cs_method", "csmethod", "verb"},
+		"url":             {"url.original", "originalrequesturiwithargs", "uri", "url", "request_uri", "requesturi", "request_url", "requesturl", "url.full", "target", "cs_uri"},
+		"path":            {"url.path", "cs_uri_stem", "csuristem", "path", "uri_path", "url_path"},
+		"query":           {"url.query", "cs_uri_query", "csuriquery", "query", "uri_query", "url_query", "query_string", "requestquery"},
+		"status":          {"http.response.status_code", "sc_status", "scstatus", "status", "status_code", "statuscode", "http_status", "httpstatus", "httpstatuscode", "response_code"},
+		"bytes":           {"http.response.body.bytes", "sc_bytes", "scbytes", "bytes", "bytes_sent", "body_bytes_sent", "response_size", "responsesize", "sentbytes", "bytes_out", "response_bytes", "responsebytes", "size"},
+		"user_agent":      {"user_agent.original", "cs_user_agent", "csuseragent", "useragent", "user_agent", "http_user_agent", "ua", "agent"},
+		"referer":         {"http.request.referrer", "cs_referer", "csreferer", "referer", "referrer", "http_referer"},
+		"host":            {"url.domain", "cs_host", "cshost", "originalhost", "host", "hostname", "http_host", "vhost", "server_name", "site", "domain"},
+		"user":            {"user.name", "cs_username", "csusername", "user", "username", "user_name", "remote_user"},
 		"x_forwarded_for": {"x_forwarded_for", "xff", "http_x_forwarded_for", "forwarded_for"},
 		"request_time":    {"request_time"},
 		"origin_status":   {"origin_status", "backend_status", "server_status", "serverstatus"},
 		"request_id":      {"request_id", "requestid", "http_x_request_id"},
+		"category":        {"category"},
 	} {
-		for _, name := range names {
-			m[name] = field
+		for rank, name := range names {
+			m[name] = column{field, rank}
 		}
 	}
 	return m
 }()
+
+type column struct {
+	field string
+	rank  int
+}
+
+// Splunk adds its own fields to an export. Its host names the machine that
+// sent the event, not the application, so it does not partition scopes.
+var splunkFields = []string{"_time", "_raw", "sourcetype", "splunk_server", "_indextime"}
+
+// Azure diagnostic categories in a Log Analytics export, and the
+// observation points of their records.
+var categoryPoints = map[string]string{
+	"frontdooraccesslog":          "azure-front-door",
+	"azurecdnaccesslog":           "azure-cdn",
+	"applicationgatewayaccesslog": "azure-app-gateway",
+}
 
 var (
 	columnName = regexp.MustCompile(`^[a-z_@][a-z0-9_.@()-]{0,63}$`)
@@ -57,16 +78,18 @@ const utcTimestamp = "timestamp_utc"
 func normalizeColumn(name string) (string, bool) {
 	name = strings.ToLower(strings.TrimSpace(strings.Trim(strings.TrimSpace(name), `"`)))
 	name, utc := strings.CutSuffix(name, " [utc]")
-	name = strings.NewReplacer(" ", "_", "-", "_", "(", "_", ")", "").Replace(strings.TrimSpace(name))
-	return name, utc
+	return columnSeparators.Replace(strings.TrimSpace(name)), utc
 }
 
-// columnField returns the field a normalized column name holds, or "".
-func columnField(name string) string {
-	if field, ok := columnNames[name]; ok {
-		return field
+var columnSeparators = strings.NewReplacer(" ", "_", "-", "_", "(", "_", ")", "")
+
+// columnOf returns what a normalized column name holds, if anything.
+func columnOf(name string) (column, bool) {
+	if c, ok := columnNames[name]; ok {
+		return c, true
 	}
-	return columnNames[columnType.ReplaceAllString(name, "")]
+	c, ok := columnNames[columnType.ReplaceAllString(name, "")]
+	return c, ok
 }
 
 // delimitedHeader returns the field of each column, or nil.
@@ -74,46 +97,94 @@ func delimitedHeader(line string, comma rune) []string {
 	if !strings.ContainsRune(line, comma) || len(line) > 8192 {
 		return nil
 	}
-	cols := splitDelimited(line, comma, -1)
+	cols := splitDelimited(line, comma)
 	if len(cols) < 3 || len(cols) > 256 {
 		return nil
 	}
 	out := make([]string, len(cols))
-	seen := map[string]bool{}
+	names := make([]string, len(cols))
+	best := map[string]int{}
 	for i, c := range cols {
 		name, utc := normalizeColumn(c)
-		if !columnName.MatchString(name) {
+		if !columnName.MatchString(name) || slices.Contains(names[:i], name) {
 			return nil
 		}
-		field := columnField(name)
-		if field != "" && seen[field] {
+		names[i] = name
+		col, ok := columnOf(name)
+		if !ok {
+			continue
+		}
+		if utc && col.field != "timestamp" {
 			return nil
 		}
-		seen[field], out[i] = true, field
-		if utc {
-			if field != "timestamp" {
-				return nil
+		if j, seen := best[col.field]; seen {
+			// Keep the more specific of two names for one field.
+			if other, _ := columnOf(names[j]); other.rank <= col.rank {
+				continue
 			}
+			out[j] = ""
+		}
+		best[col.field], out[i] = i, col.field
+		if utc {
 			out[i] = utcTimestamp
 		}
 	}
-	if !seen["timestamp"] || !seen["client_ip"] || !seen["url"] && !seen["path"] {
+	if j, ok := best["host"]; ok && names[j] == "host" && slices.ContainsFunc(names, func(n string) bool { return slices.Contains(splunkFields, n) }) {
+		out[j] = ""
+	}
+	has := func(field string) bool { _, ok := best[field]; return ok }
+	if !has("timestamp") || !has("client_ip") && !has("peer_ip") || !has("url") && !has("path") {
 		return nil
 	}
 	return out
 }
 
-func splitDelimited(line string, comma rune, n int) []string {
+// splitDelimited splits one record. Tab-separated exports do not quote.
+// Comma-separated fields follow RFC 4180 within the line: a quoted field
+// may hold commas and doubled quotes, and a quote elsewhere makes the line
+// invalid.
+func splitDelimited(line string, comma rune) []string {
 	if comma == '\t' {
 		return strings.Split(line, "\t")
 	}
-	rd := csv.NewReader(strings.NewReader(line))
-	rd.FieldsPerRecord = n
-	cols, err := rd.Read()
-	if err != nil {
-		return nil
+	var cols []string
+	for i := 0; ; {
+		if i < len(line) && line[i] == '"' {
+			var b strings.Builder
+			for i++; ; {
+				j := strings.IndexByte(line[i:], '"')
+				if j < 0 {
+					return nil
+				}
+				b.WriteString(line[i : i+j])
+				i += j + 1
+				if i < len(line) && line[i] == '"' {
+					b.WriteByte('"')
+					i++
+					continue
+				}
+				break
+			}
+			cols = append(cols, b.String())
+			if i == len(line) {
+				return cols
+			}
+			if line[i] != ',' {
+				return nil
+			}
+			i++
+			continue
+		}
+		field, rest, more := strings.Cut(line[i:], ",")
+		if strings.IndexByte(field, '"') >= 0 {
+			return nil
+		}
+		cols = append(cols, field)
+		if !more {
+			return cols
+		}
+		i = len(line) - len(rest)
 	}
-	return cols
 }
 
 var (
@@ -123,13 +194,25 @@ var (
 	twelveHour = regexp.MustCompile(`^([0-9]{1,2})/([0-9]{1,2})/([0-9]{4}),? ([0-9]{1,2}):([0-9]{2}):([0-9]{2})(\.[0-9]{1,9})? ([AP])M$`)
 )
 
+// twelveHourUTC matches the portal's time, which is read only from a column
+// whose header says UTC.
+func twelveHourUTC(s string, utc bool) []string {
+	if !utc {
+		return nil
+	}
+	return twelveHour.FindStringSubmatch(strings.ToUpper(s))
+}
+
 // exportTime brings the time formats of common exports into RFC 3339.
 // A time without a zone is read as UTC, as W3C logs define it. Thirteen
 // digits are Unix milliseconds. A month/day/year time with AM or PM is read
 // only from a column whose header says UTC.
 func exportTime(s string, utc bool) string {
 	s = strings.TrimSpace(s)
-	if m := twelveHour.FindStringSubmatch(strings.ToUpper(s)); m != nil && utc {
+	if _, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return s
+	}
+	if m := twelveHourUTC(s, utc); m != nil {
 		month, _ := strconv.Atoi(m[1])
 		day, _ := strconv.Atoi(m[2])
 		hour, _ := strconv.Atoi(m[4])
@@ -168,13 +251,20 @@ func (p *Parser) parseDelimited(line string) (Request, string) {
 	if p.layout == "tsv" {
 		comma = '\t'
 	}
+	if r, ok := p.delimitedRecord(splitDelimited(line, comma)); ok {
+		r.SourceBytes = len(line)
+		return r, p.layout
+	}
 	if fields := delimitedHeader(line, comma); fields != nil {
 		p.fields = fields
 		return Request{}, "header"
 	}
-	vals := splitDelimited(line, comma, len(p.fields))
+	return Request{}, ""
+}
+
+func (p *Parser) delimitedRecord(vals []string) (Request, bool) {
 	if len(vals) != len(p.fields) {
-		return Request{}, ""
+		return Request{}, false
 	}
 	m := fields{}
 	utc := false
@@ -187,13 +277,28 @@ func (p *Parser) parseDelimited(line string) (Request, string) {
 		}
 	}
 	m["timestamp"] = exportTime(m["timestamp"], utc)
+	if point, ok := categoryPoints[strings.ToLower(m["category"])]; ok {
+		m["observation_point"] = point
+	}
+	if peer := m["peer_ip"]; peer != "" {
+		// The socket address connected. A different client address, such
+		// as Front Door's clientIp, came from X-Forwarded-For.
+		if claimed := m["client_ip"]; claimed != "" && claimed != peer && m["x_forwarded_for"] == "" {
+			m["x_forwarded_for"] = claimed
+		}
+		m["client_ip"] = peer
+	}
+	if m["url"] != "" {
+		// The original target is the record. A separate path can be decoded.
+		delete(m, "path")
+	}
 	if !slices.Contains(p.fields, "method") {
 		// An export without the method reads like a W3C log without
 		// cs-method: the method stays unknown, and coverage counts the record
 		// as incomplete.
 		target := m.get("url", "path")
 		if target == "" {
-			return Request{}, ""
+			return Request{}, false
 		}
 		if q := m["query"]; q != "" && !strings.Contains(target, "?") {
 			target += "?" + q
@@ -204,10 +309,5 @@ func (p *Parser) parseDelimited(line string) (Request, string) {
 		}
 		m["cs-uri-stem"], m["cs-uri-query"] = path, query
 	}
-	r, ok := fromFields(m)
-	if !ok {
-		return Request{}, ""
-	}
-	r.SourceBytes = len(line)
-	return r, p.layout
+	return fromFields(m)
 }

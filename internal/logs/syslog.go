@@ -22,7 +22,8 @@ var (
 
 // unwrapSyslog returns the record after a syslog header.
 func unwrapSyslog(line string) (string, bool) {
-	if len(line) < 16 {
+	// A header starts with a priority, a month or a year.
+	if len(line) < 16 || line[0] != '<' && (line[0] < 'A' || line[0] > 'Z') && (line[0] < '0' || line[0] > '9') {
 		return "", false
 	}
 	for _, header := range []*regexp.Regexp{bsdSyslog, rfc5424} {

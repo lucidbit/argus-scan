@@ -86,10 +86,21 @@ func gcpRecord(m fields) (Request, bool) {
 
 // Azure Front Door and Azure CDN log the status they sent to the client.
 // A cache miss does not establish what the origin answered.
+//
+// clientIp comes from the request's X-Forwarded-For header when it has one,
+// so the client chooses it. socketIp is the address that connected, and is
+// the client here. A different clientIp is kept as the forwarded chain,
+// which --trusted-proxies resolves only behind a trusted proxy. Classic
+// Front Door logs only clientIp.
 func azureFrontDoor(m fields, point string) (Request, bool) {
 	target := m.get("properties.requestUri")
+	claimed := m.get("properties.clientIp", "properties.clientIP")
+	peer := m.get("properties.socketIp", "properties.socketIP")
+	if peer == "" {
+		peer = claimed
+	}
 	f := fields{
-		"time": m.get("time", "timeGenerated"), "ip": m.get("properties.clientIp", "properties.clientIP"),
+		"time": m.get("time", "timeGenerated"), "ip": peer,
 		"method": m.get("properties.httpMethod"), "url": target,
 		"host": strings.ToLower(m.get("properties.hostName")), "status": m.get("properties.httpStatusCode"),
 		"bytes": m.get("properties.responseBytes"), "user_agent": m.get("properties.userAgent"),
@@ -98,6 +109,9 @@ func azureFrontDoor(m fields, point string) (Request, bool) {
 	}
 	if f["host"] == "" {
 		f["host"] = urlHost(target)
+	}
+	if claimed != peer {
+		f["x_forwarded_for"] = claimed
 	}
 	r, ok := fromFields(f)
 	r.Point = point
@@ -115,10 +129,17 @@ func azureFrontDoor(m fields, point string) (Request, bool) {
 func azureGateway(m fields) (Request, bool) {
 	f := fields{
 		"time": m.get("timeStamp", "time", "timeGenerated"), "ip": m.get("properties.clientIP", "properties.clientIp"),
-		"method": m.get("properties.httpMethod"), "url": m.get("properties.originalRequestUriWithArgs", "properties.requestUri"),
+		"method": m.get("properties.httpMethod"), "url": m.get("properties.originalRequestUriWithArgs"),
 		"host": strings.ToLower(m.get("properties.originalHost", "properties.host")), "status": m.get("properties.httpStatus"),
 		"origin_status": m.get("properties.serverStatus"), "bytes": m.get("properties.sentBytes"),
 		"user_agent": m.get("properties.userAgent"), "observation_point": "azure-app-gateway",
+	}
+	if f["url"] == "" {
+		// Version 1 logs the path and the query apart.
+		f["url"] = m.get("properties.requestUri")
+		if q := m.get("properties.requestQuery"); q != "" && !strings.Contains(f["url"], "?") {
+			f["url"] += "?" + q
+		}
 	}
 	if taken := m.get("properties.timeTaken"); strings.Contains(taken, ".") {
 		f["duration"] = taken

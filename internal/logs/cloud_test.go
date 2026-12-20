@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -75,6 +76,31 @@ func TestAzureAccessLogs(t *testing.T) {
 	}
 	if _, f := p.Parse(strings.Replace(frontDoor, "FrontDoorAccessLog", "FrontDoorHealthProbeLog", 1)); f != "" {
 		t.Fatal("health probe log read as access")
+	}
+	// Version 1 logs the query apart from the path.
+	v1 := strings.Replace(appGateway, `"originalRequestUriWithArgs":"/api/items?page=2",`, "", 1)
+	v1 = strings.Replace(v1, `"requestUri":"/api/items"`, `"requestUri":"/api/items","requestQuery":"page=2"`, 1)
+	if r, _ := p.Parse(v1); r.URI() != "/api/items?page=2" {
+		t.Fatalf("v1 query: %s", r.URI())
+	}
+}
+
+// Front Door takes clientIp from X-Forwarded-For, which the client writes.
+// The address that connected is the client unless a trusted proxy sent it.
+func TestFrontDoorClientAddress(t *testing.T) {
+	var p Parser
+	forged := strings.Replace(frontDoor, `"clientIp":"198.51.100.8"`, `"clientIp":"192.0.2.200"`, 1)
+	r, _ := p.Parse(forged)
+	if r.IP != "198.51.100.8" || r.Forwarded != "192.0.2.200" {
+		t.Fatalf("forged clientIp: %+v", r)
+	}
+	if sel := (Selection{Trusted: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}}); !sel.resolve(&r) || r.IP != "192.0.2.200" || r.Peer != "198.51.100.8" {
+		t.Fatalf("behind a trusted proxy: %+v", r)
+	}
+	// Classic Front Door logs only clientIp.
+	r, _ = p.Parse(strings.Replace(frontDoor, `,"socketIp":"198.51.100.8"`, "", 1))
+	if r.IP != "198.51.100.8" || r.Forwarded != "" {
+		t.Fatalf("classic: %+v", r)
 	}
 }
 
@@ -180,9 +206,56 @@ func TestDelimitedExports(t *testing.T) {
 			t.Errorf("%q read as a header", line)
 		}
 	}
+	// Of two names for one field the more specific wins. The same name
+	// twice is ambiguous.
+	var two Parser
+	if _, f := two.Parse("time,timestamp,ip,url"); f != "header" {
+		t.Fatal("two time columns refused")
+	}
+	if r, f := two.Parse("10:00:00,2026-11-10T10:00:00Z,198.51.100.1,/a"); f != "csv" || r.Time.Hour() != 10 {
+		t.Errorf("time of day read as the timestamp: %q %+v", f, r)
+	}
 	var dup Parser
-	if _, f := dup.Parse("time,timestamp,ip,url"); f == "header" {
-		t.Error("two time columns accepted")
+	if _, f := dup.Parse("time,ip,ip,url"); f == "header" {
+		t.Error("a repeated column name accepted")
+	}
+}
+
+// Columns that change what a record means: the address that connected, the
+// Azure category, Splunk's own host field and Elastic's two addresses.
+func TestDelimitedColumnMeaning(t *testing.T) {
+	for _, tc := range []struct {
+		name, header, row          string
+		ip, forwarded, host, point string
+	}{
+		{"Front Door", `"TimeGenerated [UTC]","Category","clientIp_s","socketIp_s","httpMethod_s","requestUri_s","httpStatusCode_s","hostName_s"`,
+			`"11/10/2026, 10:00:00.000 AM","FrontDoorAccessLog","198.51.100.99","203.0.113.50","GET","https://www.contoso.com:443/admin?x=1","200","www.contoso.com"`,
+			"203.0.113.50", "198.51.100.99", "www.contoso.com", "azure-front-door"},
+		{"Application Gateway", `"TimeGenerated [UTC]","Category","clientIP_s","httpMethod_s","requestUri_s","requestQuery_s","httpStatus_d","serverStatus_s","host_s"`,
+			`"11/10/2026, 10:00:00.000 AM","ApplicationGatewayAccessLog","203.0.113.9","GET","/login","x=1","200","200","www.contoso.com"`,
+			"203.0.113.9", "", "www.contoso.com", "azure-app-gateway"},
+		{"Splunk", `"_time","clientip","method","uri","status","host","sourcetype"`,
+			`"2026-11-10T10:00:00.000+00:00","203.0.113.5","GET","/a?b=1","200","web01","access_combined"`,
+			"203.0.113.5", "", "", ""},
+		{"Kibana", `"@timestamp","client.ip","source.ip","http.request.method","url.original","url.path","url.query","http.response.status_code","url.domain"`,
+			`"2026-11-10T10:00:00.000Z","198.51.100.1","203.0.113.5","GET","/a%2Fb?x=1","/a/b","x=1","200","shop.example"`,
+			"203.0.113.5", "", "shop.example", ""},
+	} {
+		var p Parser
+		if _, f := p.Parse(tc.header); f != "header" {
+			t.Errorf("%s: header %q", tc.name, f)
+			continue
+		}
+		r, f := p.Parse(tc.row)
+		if f != "csv" || r.IP != tc.ip || r.Forwarded != tc.forwarded || r.Host != tc.host || r.Point != tc.point {
+			t.Errorf("%s: %q %+v", tc.name, f, r)
+		}
+		if tc.name == "Application Gateway" && (r.URI() != "/login?x=1" || r.OriginStatus != 200) {
+			t.Errorf("%s: %s origin %d", tc.name, r.URI(), r.OriginStatus)
+		}
+		if tc.name == "Kibana" && r.URI() != "/a%2Fb?x=1" {
+			t.Errorf("%s: target %s", tc.name, r.URI())
+		}
 	}
 }
 
