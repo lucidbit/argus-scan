@@ -546,8 +546,8 @@ func (a *Analyzer) signals(v *activity, r *logs.Request, o detect.Observation, i
 		a.rotation.add(r, "SHARED-PROBE", r.Method+"\x00"+uri+"\x00"+r.Agent, 0, true)
 	}
 	// A specific payload sent from several addresses, whatever their
-	// labels. Short or payload-free targets are too common to link.
-	if len(uri) >= 24 && (r.Query != "" || strings.Contains(r.Path, "%")) {
+	// labels. Short, payload-free or public payloads are too common to link.
+	if len(uri) >= 24 && (r.Query != "" || strings.Contains(r.Path, "%")) && specificPayload(r.Path, r.Query) {
 		a.rotation.addOnce(r, "SHARED-ATTACK", r.Method+"\x00"+uri, ok && body(r))
 	}
 	if state := v.route(id(r.Path)); state != nil && state.variants.add(uri, 5) {

@@ -106,6 +106,38 @@ func (c *collector) addOnce(r *logs.Request, kind, value string, context bool) {
 // request. More are a campaign or a common scanner payload.
 const maxSharedAttack = 5
 
+var (
+	ipv4Literal = regexp.MustCompile(`(?:^|[^0-9.])((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?:[^0-9.]|$)`)
+	tokenRun    = regexp.MustCompile(`[A-Za-z0-9]{12,}`)
+)
+
+// specificPayload reports a request that carries something of its sender's
+// own: a public IP address, such as a download or callback server, or a long
+// random token in the query, such as an out-of-band host name or a marker
+// that one tool run generated. Public payloads such as ../../etc/passwd,
+// ' OR 1=1 or the cloud metadata address reach a site from unrelated
+// scanners alike, so they link nobody.
+func specificPayload(path, query string) bool {
+	uri := safe.Decode(path, false) + "?" + safe.Decode(query, true)
+	for _, m := range ipv4Literal.FindAllStringSubmatch(uri, 8) {
+		if a, err := netip.ParseAddr(m[1]); err == nil && a.IsGlobalUnicast() && !a.IsPrivate() {
+			return true
+		}
+	}
+	for _, run := range tokenRun.FindAllString(safe.Decode(query, true), 8) {
+		digits := 0
+		for _, c := range run {
+			if c >= '0' && c <= '9' {
+				digits++
+			}
+		}
+		if digits >= 2 && len(run)-digits >= 2 {
+			return true
+		}
+	}
+	return false
+}
+
 // A repeated number, generic user agent, network prefix or proximity in
 // time alone is insufficient. Numeric routes are handled separately.
 func (c *collector) add(r *logs.Request, kind, value string, num uint64, context bool) {
@@ -361,7 +393,7 @@ func (g *group) matchGroup(kind string, rows []candidate, counts distribution) (
 		if !strong {
 			return out, false
 		}
-		out.Reason = "Two to five addresses sent the same matching request within seven days, and at least one got a 2xx with a body. A payload that worked can be reused from another address. Treat the group as a lead and compare each address's other activity."
+		out.Reason = "Two to five addresses sent the same matching request within seven days, with the same public address or random token, and at least one got a 2xx with a body. A payload of one sender's own can be reused from another address. Treat the group as a lead and compare each address's other activity."
 		out.Severity = medium
 	case "SHARED-INTENT":
 		if !strong {
