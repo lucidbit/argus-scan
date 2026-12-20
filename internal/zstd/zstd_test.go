@@ -107,15 +107,20 @@ func TestAgainstZstd(t *testing.T) {
 			}
 		}
 	}
-	// A stream without a known size, as from a pipe.
-	cmd := exec.Command("sh", "-c", "cat | zstd -q -c -6")
-	cmd.Stdin = bytes.NewReader(data)
-	piped, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := decode(piped, 1<<16); err != nil || !bytes.Equal(got, data) {
-		t.Fatalf("piped: %v", err)
+	// compress feeds zstd through a pipe, so its frames leave the content
+	// size out. A file's frames record it, and a small file's frame is a
+	// single segment whose window is its content.
+	dir := t.TempDir()
+	for i, input := range [][]byte{data, small, []byte("x"), nil} {
+		path := filepath.Join(dir, fmt.Sprintf("in%d", i))
+		os.WriteFile(path, input, 0o600)
+		out, err := exec.Command("zstd", "-q", "-c", "-6", path).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := decode(out, 1<<16); err != nil || !bytes.Equal(got, input) {
+			t.Fatalf("file of %d bytes: %v", len(input), err)
+		}
 	}
 	// Concatenated frames with skippable frames before, between and after.
 	skip := func(n int) []byte {

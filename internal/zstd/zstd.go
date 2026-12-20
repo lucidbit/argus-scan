@@ -11,10 +11,13 @@ import (
 	"io"
 )
 
-// MaxWindow bounds the history a frame may reference, the memory it needs.
-// zstd uses at most 8 MiB below level 20, and 128 MiB with --ultra or
-// --long.
+// MaxWindow bounds the history a frame may reference. Decoding keeps up to
+// twice the window. zstd uses at most 8 MiB below level 20, and 128 MiB
+// with --ultra or --long.
 const MaxWindow = 128 << 20
+
+// trimStep is the least output decoded between trims of the history.
+const trimStep = 1 << 20
 
 const (
 	frameMagic     = 0xFD2FB528
@@ -154,6 +157,16 @@ func (z *Reader) frameHeader() error {
 	}
 	z.window = int(window)
 	z.inFrame, z.last, z.produced = true, false, 0
+	// The history holds the window and up to as much again before it is
+	// trimmed, plus one block. Reserve it at once, so growing it never
+	// copies or leaves old arrays for the collector.
+	need := z.window + max(z.window, trimStep) + maxBlock
+	if z.content >= 0 {
+		need = int(min(int64(need), z.content+maxBlock))
+	}
+	if cap(z.hist) < need {
+		z.hist = make([]byte, 0, need)
+	}
 	z.hist, z.read = z.hist[:0], 0
 	z.huff, z.ll, z.of, z.ml = nil, nil, nil, nil
 	z.reps = [3]uint32{1, 4, 8}
@@ -209,7 +222,7 @@ func (z *Reader) Read(p []byte) (int, error) {
 func (z *Reader) nextBlock() error {
 	// Keep the window of history and drop what is older, in amortized
 	// steps.
-	if excess := len(z.hist) - z.window; excess >= max(z.window, 1<<20) {
+	if excess := len(z.hist) - z.window; excess >= max(z.window, trimStep) {
 		n := copy(z.hist, z.hist[excess:])
 		z.hist, z.read = z.hist[:n], n
 	}

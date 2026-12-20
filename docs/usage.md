@@ -41,7 +41,7 @@ gzip -cd access.log.2.gz | ./argus -
 
 - `read.files` lists an archive with its SHA-256 and number of `members`, followed by each member with the SHA-256 of its bytes in the archive. `argus show SHA256:LINE 'export.zip!/web1/access.log'` verifies a member's line.
 - A ZIP or tar archive from standard input, inside a compressed file or inside another archive is copied to temporary storage first, which counts against the 64 GiB expansion limit. A tar file on disk is read in place. An archive can hold up to 10,000 members. Encrypted ZIP members, sparse tar members, and members compressed with methods other than store, deflate, bzip2, xz and Zstandard, are reported in `read.errors`, and the other members are read. Links, directories and devices in a tar archive are skipped.
-- An xz dictionary or a Zstandard window can use up to 128 MiB of memory. The presets of both tools stay below it; `zstd --long=31` does not. Zstandard frames that need a dictionary are refused, and so are xz files with a filter before LZMA2, such as `xz --x86`.
+- An xz dictionary and a Zstandard window can each be up to 128 MiB, and decoding a Zstandard frame keeps up to twice its window in memory. The presets of both tools stay well below it; `zstd --long=31` does not. Zstandard frames that need a dictionary are refused, and so are xz files with a filter before LZMA2, such as `xz --x86`.
 
 - Scan rotated logs together. If the logs omit hostnames, use one application per run. Use `--separate-files` to keep unrelated files apart.
 - Argus counts repeated paths and hard links once. It can [match edge and origin records](detection.md#source-identity-and-coverage) by a unique request ID. Overlapping exports without usable IDs can double-count traffic.
