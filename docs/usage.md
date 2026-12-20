@@ -154,6 +154,7 @@ Disk merges open up to 32 runs at once. Activity counters continue across 8 MiB 
 
 ## Upgrading
 
+- **From 0.7.0** — Visits that match the [PHP2Shell signature](detection.md#php2shell-cve-2026-109618-cve-2026-109619) get the `PHP2SHELL` check and a `PHP2SHELL` entry in `exploits`. A signature can now match the User-Agent, so a visit can be named from its User-Agent alone. Some NemesIIS requests in ANSI-encoded IIS logs that 0.7.0 missed are now named, so counts can rise on the same logs. Output formats are unchanged.
 - **From 0.6.1** — Visits with a [known exploit](detection.md#known-exploits) get a named check, such as `NEMESIIS`, in place of `REQUEST-EXPLOIT`, and `exploits` and `related` fields in JSON and the event stream. IIS evidence adds `win32_status`. `findings.csv` appends an `exploits` column. IIS records that contain Unicode spaces or an ANSI question mark in `cs-uri-stem`, and IIS site logs without `cs-method`, are no longer skipped, so coverage and counts can rise on the same logs. Request headers logged as IIS custom fields are read.
 - **From 0.6.0** — No changes to detection or output. The Go module path is now `github.com/lucidbit/argus-scan`, and the Windows install note is new.
 - **From 0.5.1** — Build this checkout for default ARTEX checks, `--events`, `--config`, and [updated priorities](detection.md#investigation-priority). Serious behavior such as bulk collection can warrant medium priority on its own.

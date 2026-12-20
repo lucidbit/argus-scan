@@ -4,7 +4,7 @@
 
 Argus uses request patterns, timing, and framework signatures to flag suspected AI-agent attacks, including those linked to [ARTEX](docs/usage.md#artex-and-other-client-labels). It ranks suspicious visits and shows the evidence and confidence level for each attribution.
 
-It also flags repeated login failures, requests for sensitive files, bulk downloads, and possible IP rotation. It names [known exploits](docs/detection.md#known-exploits) by their CVE, starting with NemesIIS (CVE-2026-142748) in IIS logs.
+It also flags repeated login failures, requests for sensitive files, bulk downloads, and possible IP rotation. It names [known exploits](docs/detection.md#known-exploits) by their CVE: NemesIIS (CVE-2026-142748) in IIS logs, and the public PHP2Shell (CVE-2026-109618, CVE-2026-109619) scanners and exploits in any supported web log.
 
 [CLI guide](docs/usage.md) · [Log formats](docs/detection.md#input-layouts) · [Detection rules](docs/detection.md#check-reference)
 
