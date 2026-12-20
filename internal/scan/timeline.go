@@ -2,6 +2,7 @@ package scan
 
 import (
 	"bufio"
+	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -50,14 +51,17 @@ func (w *Watch) add(p netip.Prefix, label string) {
 
 // WatchStat is what the logs showed of one watched entry.
 type WatchStat struct {
-	Indicator string     `json:"indicator"`
-	Seen      bool       `json:"seen"`
-	Addresses int        `json:"addresses"`
-	Requests  int        `json:"requests"`
-	Visits    int        `json:"visits"`
-	Flagged   int        `json:"flagged_visits"`
-	First     *time.Time `json:"first,omitempty"`
-	Last      *time.Time `json:"last,omitempty"`
+	Indicator string `json:"indicator"`
+	Seen      bool   `json:"seen"`
+	Addresses int    `json:"addresses"`
+	Requests  int    `json:"requests"`
+	Visits    int    `json:"visits"`
+	Flagged   int    `json:"flagged_visits"`
+	// Allowlisted counts the requests, among Requests, that the allowlist
+	// kept out of analysis. They make no visits.
+	Allowlisted int        `json:"allowlisted_requests,omitempty"`
+	First       *time.Time `json:"first,omitempty"`
+	Last        *time.Time `json:"last,omitempty"`
 }
 
 const maxWatched = 10000
@@ -115,12 +119,20 @@ func (w *Watch) Merge(other *Watch) *Watch {
 }
 
 // watchState tallies the watched entries during the sorted pass. Records of
-// one address arrive together, so distinct addresses count cheaply.
+// one address arrive together, so distinct addresses count cheaply. The
+// allowlist removes its records while the logs are read, so those are
+// tallied then, with their addresses remembered to count each once.
 type watchState struct {
-	list  *Watch
-	stats []WatchStat
-	last  string
-	hits  []int
+	list    *Watch
+	stats   []WatchStat
+	last    string
+	hits    []int
+	allowed map[watchedAddress]bool
+}
+
+type watchedAddress struct {
+	entry int
+	addr  netip.Addr
 }
 
 func newWatchState(w *Watch) *watchState {
@@ -142,42 +154,80 @@ func (s *watchState) match(ip string) []int {
 	if ip == s.last {
 		return s.hits
 	}
-	s.last, s.hits = ip, s.hits[:0]
+	s.last = ip
 	a, err := netip.ParseAddr(ip)
 	if err != nil {
+		s.hits = s.hits[:0]
 		return nil
 	}
 	a = a.Unmap()
+	s.hits = s.entries(s.hits[:0], a)
+	for _, i := range s.hits {
+		if !s.allowed[watchedAddress{i, a}] {
+			s.stats[i].Addresses++
+		}
+	}
+	return s.hits
+}
+
+// entries appends the entries that contain a.
+func (s *watchState) entries(dst []int, a netip.Addr) []int {
 	if i, ok := s.list.single[a]; ok {
-		s.hits = append(s.hits, i)
+		dst = append(dst, i)
 	}
 	for _, i := range s.list.networks {
 		if s.list.entries[i].Contains(a) {
-			s.hits = append(s.hits, i)
+			dst = append(dst, i)
 		}
 	}
-	for _, i := range s.hits {
-		s.stats[i].Addresses++
-	}
-	return s.hits
+	return dst
 }
 
 func (s *watchState) observe(r *logs.Request) bool {
 	hits := s.match(r.IP)
 	for _, i := range hits {
+		s.stats[i].add(r.Time)
+	}
+	return len(hits) > 0
+}
+
+// observeAllowed tallies a record that the allowlist keeps out of analysis,
+// in input order, and reports whether it is watched.
+func (s *watchState) observeAllowed(r *logs.Request) bool {
+	if s == nil {
+		return false
+	}
+	a, err := netip.ParseAddr(r.IP)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	var buf [4]int
+	hits := s.entries(buf[:0], a)
+	for _, i := range hits {
 		st := &s.stats[i]
-		st.Seen = true
-		st.Requests++
-		if st.First == nil || r.Time.Before(*st.First) {
-			t := r.Time
-			st.First = &t
-		}
-		if st.Last == nil || r.Time.After(*st.Last) {
-			t := r.Time
-			st.Last = &t
+		st.add(r.Time)
+		st.Allowlisted++
+		if key := (watchedAddress{i, a}); !s.allowed[key] {
+			if s.allowed == nil {
+				s.allowed = map[watchedAddress]bool{}
+			}
+			s.allowed[key] = true
+			st.Addresses++
 		}
 	}
 	return len(hits) > 0
+}
+
+func (st *WatchStat) add(t time.Time) {
+	st.Seen = true
+	st.Requests++
+	if st.First == nil || t.Before(*st.First) {
+		st.First = &t
+	}
+	if st.Last == nil || t.After(*st.Last) {
+		st.Last = &t
+	}
 }
 
 func (s *watchState) visit(ip string, flagged bool) {
@@ -203,12 +253,17 @@ type Timeline struct {
 	skipped   int
 	// Omitted counts requests of kept visits beyond the row limit.
 	Omitted int
+	// GroupsLeftOut counts rotation groups whose requests a second read
+	// could not export, because an input was standard input.
+	GroupsLeftOut int
 }
 
 type timelineVisit struct {
 	ip, application, point string
 	first                  time.Time
-	watched                bool
+	watched, allowed       bool
+	// group is the 1-based rotation group whose requests the rows are.
+	group int
 }
 
 // DefaultTimelineRows bounds the spool.
@@ -259,8 +314,13 @@ func timelineFields(r *logs.Request) []string {
 		}
 		return s
 	}
+	origin := ""
+	if r.OriginStatus > 0 {
+		origin = strconv.Itoa(r.OriginStatus)
+	}
 	return []string{r.Time.Format(time.RFC3339Nano), limit(r.IP, 100), limit(r.ObservedPeer(), 100), limit(r.Method, 20), limit(r.URI(), 2048),
-		status, size, limit(r.Referer, 512), limit(r.Agent, 512), limit(r.User, 128), limit(r.Point, 40), limit(r.Host, 255), r.File, strconv.Itoa(r.Line)}
+		status, origin, limit(r.EdgeAction, 40), size, limit(r.Referer, 512), limit(r.Agent, 512), limit(r.User, 128), limit(r.Point, 40), limit(r.Host, 255),
+		limit(r.RequestID, 256), r.File, strconv.Itoa(r.Line)}
 }
 
 // spool writes a segment of the current visit provisionally.
@@ -312,7 +372,7 @@ func (t *Timeline) drop() error {
 }
 
 // Header lists the timeline columns after the finding and watch columns.
-var TimelineHeader = []string{"finding", "watched", "time", "client", "peer", "method", "target", "status", "size", "referer", "user_agent", "user", "observation_point", "application", "source_file", "line"}
+var TimelineHeader = []string{"finding", "watched", "time", "client", "peer", "method", "target", "status", "origin_status", "edge_action", "size", "referer", "user_agent", "user", "observation_point", "application", "request_id", "source_file", "line"}
 
 // Write passes the timeline to emit by client and time, labeling each
 // request with its finding ID. A visit that left the retained findings keeps
@@ -323,7 +383,7 @@ func (t *Timeline) Write(emit func([]string) error, findings []triage.Incident) 
 	}
 	ids := map[timelineVisit]string{}
 	for i, v := range findings {
-		ids[timelineVisit{v.IP, v.Application, v.Point, v.First, false}] = fmt.Sprintf("F-%04d", i+1)
+		ids[timelineVisit{ip: v.IP, application: v.Application, point: v.Point, first: v.First}] = fmt.Sprintf("F-%04d", i+1)
 	}
 	if err := t.out.Flush(); err != nil {
 		return err
@@ -347,18 +407,91 @@ func (t *Timeline) Write(emit func([]string) error, findings []triage.Incident) 
 			return errors.New("damaged timeline spool")
 		}
 		v := t.visits[n]
-		watched := v.watched
-		v.watched = false
+		if v.group > 0 {
+			if err := emit(append([]string{fmt.Sprintf("R-%04d", v.group), ""}, rec[1:]...)); err != nil {
+				return err
+			}
+			continue
+		}
+		watched, allowed := v.watched, v.allowed
+		v.watched, v.allowed = false, false
 		id := ids[v]
 		if id == "" && !watched {
 			continue
 		}
 		label := ""
-		if watched {
+		switch {
+		case allowed:
+			label = "allowlisted"
+		case watched:
 			label = "yes"
 		}
 		if err := emit(append([]string{id, label}, rec[1:]...)); err != nil {
 			return err
 		}
 	}
+}
+
+// addGroups exports the requests of each rotation group: every request its
+// addresses sent to the group's application, between its first and last
+// request. A group is decided only after the sorted pass, so this reads the
+// inputs a second time, with the same selection and allowlist. Standard input
+// cannot be read again, so its groups are counted as left out.
+func (t *Timeline) addGroups(ctx context.Context, files []logs.Input, o Options, groups []triage.Rotation) error {
+	if t == nil || len(groups) == 0 {
+		return nil
+	}
+	if slices.ContainsFunc(files, func(f logs.Input) bool { return f.Path == "-" }) {
+		t.GroupsLeftOut = len(groups)
+		return nil
+	}
+	type window struct {
+		visit              int
+		first, last        time.Time
+		application, point string
+	}
+	byIP := map[string][]window{}
+	for i, g := range groups {
+		visit := len(t.visits)
+		t.visits = append(t.visits, timelineVisit{group: i + 1})
+		for _, a := range g.Addresses {
+			byIP[a] = append(byIP[a], window{visit, g.First, g.Last, g.Application, g.Point})
+		}
+	}
+	_, err := logs.ReadSelected(ctx, files, nil, nil, o.Selection, func(r logs.Request) error {
+		windows := byIP[r.IP]
+		if len(windows) == 0 || o.Allow.Contains(r.IP, r.Time) {
+			return nil
+		}
+		if o.SeparateFiles && r.Host == "" {
+			r.Host = r.File
+		}
+		application, point := triage.Scope(&r)
+		for _, w := range windows {
+			if r.Time.Before(w.first) || r.Time.After(w.last) || application != w.application || point != w.point {
+				continue
+			}
+			if t.rows >= t.max {
+				t.Omitted++
+				continue
+			}
+			if err := t.csv.Write(append([]string{strconv.Itoa(w.visit)}, timelineFields(&r)...)); err != nil {
+				return err
+			}
+			t.rows++
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	t.csv.Flush()
+	if err := t.csv.Error(); err != nil {
+		return err
+	}
+	if err := t.out.Flush(); err != nil {
+		return err
+	}
+	t.start, err = t.file.Seek(0, io.SeekCurrent)
+	return err
 }

@@ -108,38 +108,6 @@ func analyze(ctx context.Context, files []logs.Input, stdin io.Reader, progress 
 		o.Selection.KeywordSHA = fmt.Sprintf("%x", sha256.Sum256([]byte(o.Triage.Keyword)))
 	}
 	canJoin := !o.SeparateFiles && len(files) > 1
-	stats, err := logs.ReadSelected(ctx, files, stdin, progress, o.Selection, func(r logs.Request) error {
-		if o.Allow.Contains(r.IP, r.Time) {
-			allowCount++
-			if len(allowed) < 100 {
-				allowed = append(allowed, triage.Evidence(&r))
-			}
-			return nil
-		}
-		if o.SeparateFiles && r.Host == "" {
-			r.Host = r.File
-		}
-		if canJoin {
-			joins.observe(&r)
-		}
-		baseline.Observe(r)
-		return s.add(r)
-	})
-	if err != nil {
-		return nil, err
-	}
-	if progress != nil {
-		progress("Sorting", safe.Count(stats.Requests)+" requests by address and time")
-	}
-	stats.Allowed = allowCount
-	stats.Requests -= allowCount
-	links := joins.decide(&stats)
-	out := &Result{Allowed: allowed, Correlation: links, Selection: o.Selection, ExperimentalAI: o.ExperimentalAI, Stats: stats, Top: o.Top, SeparateFiles: o.SeparateFiles}
-	if out.Top == 0 {
-		out.Top = 10
-	}
-	o.Triage.Stream = o.OnIncident != nil
-	review := triage.New(baseline, o.Triage)
 	watch := newWatchState(o.Watch)
 	var timeline *Timeline
 	if o.Timeline {
@@ -156,6 +124,49 @@ func analyze(ctx context.Context, files []logs.Input, stdin io.Reader, progress 
 			}
 		}()
 	}
+	stats, err := logs.ReadSelected(ctx, files, stdin, progress, o.Selection, func(r logs.Request) error {
+		if o.Allow.Contains(r.IP, r.Time) {
+			allowCount++
+			if len(allowed) < 100 {
+				allowed = append(allowed, triage.Evidence(&r))
+			}
+			// A followed address stays followed when it is allowlisted:
+			// its requests are counted and kept in the timeline, but make
+			// no findings.
+			if watch.observeAllowed(&r) && timeline != nil {
+				return timeline.spool([]logs.Request{r})
+			}
+			return nil
+		}
+		if o.SeparateFiles && r.Host == "" {
+			r.Host = r.File
+		}
+		if canJoin {
+			joins.observe(&r)
+		}
+		baseline.Observe(r)
+		return s.add(r)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if timeline != nil && (timeline.pending > 0 || timeline.skipped > 0) {
+		if err = timeline.keep(timelineVisit{watched: true, allowed: true}); err != nil {
+			return nil, err
+		}
+	}
+	if progress != nil {
+		progress("Sorting", safe.Count(stats.Requests)+" requests by address and time")
+	}
+	stats.Allowed = allowCount
+	stats.Requests -= allowCount
+	links := joins.decide(&stats)
+	out := &Result{Allowed: allowed, Correlation: links, Selection: o.Selection, ExperimentalAI: o.ExperimentalAI, Stats: stats, Top: o.Top, SeparateFiles: o.SeparateFiles}
+	if out.Top == 0 {
+		out.Top = 10
+	}
+	o.Triage.Stream = o.OnIncident != nil
+	review := triage.New(baseline, o.Triage)
 	var watched bool
 	var probes []*detect.Probe
 	var visit []logs.Request
@@ -206,7 +217,7 @@ func analyze(ctx context.Context, files []logs.Input, stdin io.Reader, progress 
 				switch {
 				case err != nil:
 				case item != nil:
-					err = timeline.keep(timelineVisit{item.IP, item.Application, item.Point, item.First, watched})
+					err = timeline.keep(timelineVisit{ip: item.IP, application: item.Application, point: item.Point, first: item.First, watched: watched})
 				case watched:
 					err = timeline.keep(timelineVisit{watched: true})
 				default:
@@ -328,6 +339,9 @@ func analyze(ctx context.Context, files []logs.Input, stdin io.Reader, progress 
 		progress("Naming", "the frameworks behind "+safe.Count(out.Visits)+" visits")
 	}
 	out.Review = review.Report()
+	if err = timeline.addGroups(ctx, files, o, out.Review.Rotations); err != nil {
+		return nil, err
+	}
 	if watch != nil {
 		out.Watch = watch.stats
 	}

@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/csv"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,7 +52,7 @@ func TestTimelineAndFollowedAddresses(t *testing.T) {
 		switch row[3] {
 		case "198.51.100.7":
 			// A formula is escaped, and the "-" of a missing Referer stays as logged.
-			if row[0] != "F-0001" || row[1] != "" || !strings.HasPrefix(row[10], "'=") || row[9] != "-" {
+			if row[0] != "F-0001" || row[1] != "" || !strings.HasPrefix(row[12], "'=") || row[11] != "-" {
 				t.Errorf("flagged row %v", row)
 			}
 		case "192.0.2.10":
@@ -102,5 +103,49 @@ func TestTimelineAndFollowedAddresses(t *testing.T) {
 		if code, _, diag := invoke("", tc.args...); code != 1 || !strings.Contains(diag, tc.want) {
 			t.Errorf("%v: exit %d, %q, want %q", tc.args, code, diag, tc.want)
 		}
+	}
+}
+
+// An edge log records what the origin answered, the edge's action and a
+// request ID to find the request in other logs. The timeline keeps them.
+func TestTimelineKeepsEdgeFields(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "edge.json")
+	line := `{"timestamp":"2026-11-10T10:00:00Z","ip":"198.51.100.9","observation_point":"edge","edge_action":"allow","method":"GET","path":"/.git/config","status":200,"origin_status":200,"request_id":"req-7f3a","user_agent":"curl/8"}` + "\n"
+	if err := os.WriteFile(logPath, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "review")
+	if code, _, diag := invoke("", logPath, "--timeline", "-o", out); code != 2 {
+		t.Fatal(code, diag)
+	}
+	f, err := os.Open(filepath.Join(out, "timeline.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	rows, err := csv.NewReader(f).ReadAll()
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%v %v", err, rows)
+	}
+	got := map[string]string{}
+	for i, name := range rows[0] {
+		got[name] = rows[1][i]
+	}
+	if got["status"] != "200" || got["origin_status"] != "200" || got["edge_action"] != "allow" || got["request_id"] != "req-7f3a" || got["observation_point"] != "edge" {
+		t.Errorf("%v", got)
+	}
+}
+
+// A report directory prints no summary, so an incomplete timeline says so
+// on standard error.
+func TestTimelineWarnsWhenIncomplete(t *testing.T) {
+	var b strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&b, "198.51.100.%d - - [15/Dec/2026:09:%02d:%02d +0000] \"GET /api/orders/%d HTTP/1.1\" 200 512 \"-\" \"python-requests/2.31\"\n", 10+i%20, i/60, i%60, 10001+i)
+	}
+	code, _, diag := invoke(b.String(), "-", "--timeline", "-o", filepath.Join(t.TempDir(), "review"))
+	if code != 2 || !strings.Contains(diag, "timeline.csv left out 1 rotation group: standard input cannot be read a second time") {
+		t.Errorf("exit %d, %q", code, diag)
 	}
 }

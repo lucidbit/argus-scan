@@ -526,6 +526,12 @@ func writeReport(ctx context.Context, result *scan.Result, o options, color bool
 	if !o.share {
 		fmt.Fprintln(stderr, "argus: report written to", safe.Text(destination))
 	}
+	if t := result.Timeline; t != nil && t.Omitted > 0 {
+		fmt.Fprintf(stderr, "argus: timeline.csv left out %s beyond max_timeline_rows\n", count(t.Omitted, "request"))
+	}
+	if t := result.Timeline; t != nil && t.GroupsLeftOut > 0 {
+		fmt.Fprintf(stderr, "argus: timeline.csv left out %s: standard input cannot be read a second time. Pass the log as a file\n", count(t.GroupsLeftOut, "rotation group"))
+	}
 	if o.bundle && (o.json || o.jsonl) {
 		return render(stdout)
 	}
@@ -546,4 +552,12 @@ func resultCode(result *scan.Result, strict bool) int {
 	default:
 		return 0
 	}
+}
+
+// count names a number of things, such as "1 request" or "2 requests".
+func count(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return safe.Count(n) + " " + word + "s"
 }

@@ -192,12 +192,15 @@ func JSON(w io.Writer, r *scan.Result) error {
 type timelineSummary struct {
 	Requests int `json:"requests"`
 	Omitted  int `json:"omitted"`
+	// GroupsLeftOut counts rotation groups without rows, read from
+	// standard input, which cannot be read a second time.
+	GroupsLeftOut int `json:"groups_left_out,omitempty"`
 }
 
 func coverage(r *scan.Result) readSummary {
 	var timeline *timelineSummary
 	if r.Timeline != nil {
-		timeline = &timelineSummary{r.Timeline.Rows(), r.Timeline.Omitted}
+		timeline = &timelineSummary{r.Timeline.Rows(), r.Timeline.Omitted, r.Timeline.GroupsLeftOut}
 	}
 	return readSummary{AllowedExamples: r.Allowed, Selection: r.Selection, Separate: r.SeparateFiles, Correlation: r.Correlation, Stats: r.Stats, Addresses: r.Addresses, Visits: r.Visits, Segments: r.Segments, Omitted: r.Omitted,
 		Watch: r.Watch, Timeline: timeline,
