@@ -90,7 +90,9 @@ func (s *Set) Append(dst []int32, text string) []int32 {
 	state := int32(0)
 	for i := 0; i < len(text); i++ {
 		state = s.next[int(state)*s.width+int(s.class[text[i]])]
-		dst = append(dst, s.out[state]...)
+		if out := s.out[state]; len(out) > 0 {
+			dst = append(dst, out...)
+		}
 	}
 	return dst
 }
