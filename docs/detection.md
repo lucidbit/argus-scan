@@ -151,11 +151,11 @@ A CVE in the [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/known-e
 | GeoServer eval injection | `GEOSERVER-EVAL` | CVE-2024-36401 | Yes, 2024-07-15 | exploit |
 | GoAnywhere license deserialization | `GOANYWHERE-LICENSE` | CVE-2023-0669 | Yes, 2023-02-10, ransomware | exploit and probe |
 | GoAnywhere setup bypass | `GOANYWHERE-SETUP` | CVE-2024-0204 | No | exploit and probe |
-| Ivanti Connect Secure | `IVANTI-CS-BYPASS` | CVE-2023-46805, CVE-2024-21887 | Yes, 2024-01-10, ransomware | exploit and probe |
+| Ivanti Connect Secure | `IVANTI-CS-BYPASS` | CVE-2023-46805, CVE-2024-21887 | Yes, 2024-01-10, ransomware | exploit |
 | Ivanti SAML SSRF | `IVANTI-SAML-SSRF` | CVE-2024-21893 | Yes, 2024-01-31, ransomware | probe |
 | Joomla API disclosure | `JOOMLA-API-LEAK` | CVE-2023-23752 | Yes, 2024-01-08 | exploit |
 | Langflow code validation | `LANGFLOW-VALIDATE` | CVE-2025-3248 | Yes, 2025-05-05, ransomware | probe |
-| MOVEit Transfer | `MOVEIT-TRANSFER` | CVE-2023-34362 | Yes, 2023-06-02, ransomware | exploit and probe |
+| MOVEit Transfer | `MOVEIT-TRANSFER` | CVE-2023-34362 | Yes, 2023-06-02, ransomware | exploit |
 | NemesIIS | `NEMESIIS` | CVE-2026-142748 | Yes, 2026-12-09, ransomware | exploit and probe |
 | OFBiz authentication bypass | `OFBIZ-AUTH-BYPASS` | CVE-2023-51467, CVE-2023-49070 | No | exploit and probe |
 | Oracle EBS Configurator | `ORACLE-EBS` | CVE-2025-61882 | Yes, 2025-10-06, ransomware | exploit and probe |
@@ -169,7 +169,7 @@ A CVE in the [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/known-e
 | Pulse Secure file read | `PULSE-TRAVERSAL` | CVE-2019-11510 | Yes, 2021-11-03, ransomware | exploit |
 | SAP Visual Composer upload | `SAP-METADATAUPLOADER` | CVE-2025-31324 | Yes, 2025-04-29, ransomware | exploit and probe |
 | ScreenConnect setup bypass | `SCREENCONNECT-SETUP` | CVE-2024-1709 | Yes, 2024-02-22, ransomware | exploit and probe |
-| SharePoint ToolShell | `TOOLSHELL` | CVE-2025-53770, CVE-2025-49706, CVE-2025-49704 | Yes, 2025-07-20, ransomware | exploit and probe |
+| SharePoint ToolShell | `TOOLSHELL` | CVE-2025-53770, CVE-2025-53771, CVE-2025-49706, CVE-2025-49704 | Yes, 2025-07-20, ransomware | exploit and probe |
 | Sitecore Report.ashx | `SITECORE-REPORT` | CVE-2021-42237 | Yes, 2022-03-25, ransomware | exploit and probe |
 | Spring Cloud Gateway SpEL | `SPRING-GATEWAY-SPEL` | CVE-2022-22947 | Yes, 2022-05-16 | exploit and probe |
 | Spring4Shell | `SPRING4SHELL` | CVE-2022-22965 | Yes, 2022-04-04 | exploit and probe |
