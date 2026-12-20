@@ -41,7 +41,34 @@ type candidate struct {
 	order       int
 	context     bool
 	batchClient key
+	// merged tallies the observations this one stands for, when a rule
+	// keeps only some observations of an address.
+	merged *tally
 }
+
+type tally struct {
+	requests, blocked, origin int
+	first, last               time.Time
+	outcomes                  map[string]int
+}
+
+// with counts one more observation.
+func (t *tally) with(at time.Time, edgeAction string, originStatus int, outcome string) *tally {
+	if t == nil {
+		t = &tally{first: at, outcomes: map[string]int{}}
+	}
+	t.requests++
+	t.first, t.last = minTime(t.first, at), maxTime(t.last, at)
+	if edgeAction == "block" {
+		t.blocked++
+	}
+	if originStatus > 0 {
+		t.origin++
+	}
+	t.outcomes[outcome]++
+	return t
+}
+
 type groupKey struct {
 	app, value key
 	kind       string
@@ -50,14 +77,26 @@ type group struct {
 	host, point string
 	peer        string
 	base, next  int
-	capped      bool
-	rows        []candidate
+	// peers counts the addresses fed, which arrive one at a time.
+	peers int
+	// campaign marks a payload sent by too many addresses to link any.
+	capped, campaign bool
+	// only lists every client that got a body from a script, when a
+	// group may link nobody else.
+	only []key
+	rows []candidate
 }
 type collector struct {
 	config               *Config
 	byKey                map[groupKey]*group
 	count, sequenceCount int
-	limited              bool
+	// Specific payloads have budgets of their own, so a scanner's many
+	// payloads leave room for the other rules: payloadKeys and
+	// payloadCount count their keys and observations. payloads counts the
+	// keys of the current address.
+	payloadKeys, payloadCount, payloads int
+	payloadPeer                         string
+	limited                             bool
 }
 
 var intent = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(i[0-9]{4,10}|zz[a-z0-9]{4,18})(?:[^a-z0-9]|$)`)
@@ -88,61 +127,175 @@ func ordinaryRead(r *logs.Request) bool {
 	return action == "" || action == "allow"
 }
 
-// addOnce keeps one observation per address and value, sparing the shared
-// candidate budget for rules that only need to know an address took part.
-// The sorter feeds one client at a time. A later observation with context
-// replaces one without.
-func (c *collector) addOnce(r *logs.Request, kind, value string, context bool) {
-	if g := c.byKey[groupKey{id(r.Scope), id(value), kind}]; g != nil && g.peer == r.IP && len(g.rows) > g.base {
-		if last := &g.rows[len(g.rows)-1]; context && !last.context {
-			*last = rotationCandidate(r, kind, 0, context)
-		}
-		return
+// addDaily keeps one observation of each address and value per UTC day
+// and counts the address's other ones that day with it, sparing the shared
+// candidate budget for rules that only need to know when an address took
+// part. The sorter feeds one client at a time, in time order. The first
+// observation with context takes the place of one without.
+func (c *collector) addDaily(r *logs.Request, kind, value string, context bool) *group {
+	g := c.byKey[groupKey{id(r.Scope), id(value), kind}]
+	if g != nil && g.campaign {
+		return g
 	}
-	c.add(r, kind, value, 0, context)
+	if g != nil && g.peer == r.IP && len(g.rows) > g.base {
+		if last := &g.rows[len(g.rows)-1]; sameDay(last.record.Time, r.Time) {
+			if context && !last.context {
+				merged := last.merged.with(last.record.Time, last.record.EdgeAction, last.record.OriginStatus, last.record.Outcome)
+				*last = rotationCandidate(r, kind, 0, context)
+				last.merged = merged
+			} else {
+				last.merged = last.merged.with(r.Time, r.EdgeAction, r.Origin(), outcome(r))
+			}
+			return g
+		}
+	}
+	// An address with many specific payloads makes a new token for each
+	// request, and such a token links nobody.
+	if g == nil && kind == "SHARED-ATTACK" {
+		if c.payloadPeer != r.IP {
+			c.payloadPeer, c.payloads = strings.Clone(r.IP), 0
+		}
+		if c.payloads >= maxPayloads {
+			return nil
+		}
+		c.payloads++
+	}
+	g = c.add(r, kind, value, 0, context)
+	if g != nil && kind == "SHARED-ATTACK" && g.peers > maxSharedAttack {
+		c.payloadCount -= len(g.rows)
+		g.rows, g.campaign = nil, true
+	}
+	return g
+}
+
+func sameDay(a, b time.Time) bool {
+	return a.UTC().Truncate(24 * time.Hour).Equal(b.UTC().Truncate(24 * time.Hour))
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // maxSharedAttack is the most addresses that can share a specific attack
-// request. More are a campaign or a common scanner payload.
-const maxSharedAttack = 5
-
-var (
-	ipv4Literal = regexp.MustCompile(`(?:^|[^0-9.])((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?:[^0-9.]|$)`)
-	tokenRun    = regexp.MustCompile(`[A-Za-z0-9]{12,}`)
+// request. More are a campaign or a common scanner payload. maxPayloads is
+// the most specific payloads kept from one address.
+const (
+	maxSharedAttack = 5
+	maxPayloads     = 32
 )
 
+// Addresses that payloads from unrelated senders share: public DNS
+// resolvers and ranges reserved for documentation, testing and carrier
+// networks.
+var sharedAddresses = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("1.1.1.1/32"), netip.MustParsePrefix("1.0.0.1/32"),
+	netip.MustParsePrefix("8.8.8.8/32"), netip.MustParsePrefix("8.8.4.4/32"),
+	netip.MustParsePrefix("9.9.9.9/32"), netip.MustParsePrefix("149.112.112.112/32"),
+	netip.MustParsePrefix("208.67.222.222/32"), netip.MustParsePrefix("208.67.220.220/32"),
+}
+
 // specificPayload reports a request that carries something of its sender's
-// own: a public IP address, such as a download or callback server, or a long
-// random token in the query, such as an out-of-band host name or a marker
-// that one tool run generated. Public payloads such as ../../etc/passwd,
-// ' OR 1=1 or the cloud metadata address reach a site from unrelated
-// scanners alike, so they link nobody.
+// own: a public IP address, such as a download or callback server, or a
+// random token in a query value, such as an out-of-band host name or a
+// marker that one tool run generated. Public payloads such as
+// ../../etc/passwd, ' OR 1=1 or the cloud metadata address reach a site
+// from unrelated scanners alike, so they link nobody.
 func specificPayload(path, query string) bool {
-	uri := safe.Decode(path, false) + "?" + safe.Decode(query, true)
-	for _, m := range ipv4Literal.FindAllStringSubmatch(uri, 8) {
-		if a, err := netip.ParseAddr(m[1]); err == nil && a.IsGlobalUnicast() && !a.IsPrivate() {
-			return true
-		}
+	if ownAddress(safe.Decode(path, false)) {
+		return true
 	}
-	for _, run := range tokenRun.FindAllString(safe.Decode(query, true), 8) {
-		digits := 0
-		for _, c := range run {
-			if c >= '0' && c <= '9' {
-				digits++
-			}
+	for rest := query; rest != ""; {
+		var part string
+		part, rest, _ = strings.Cut(rest, "&")
+		name, value, found := strings.Cut(part, "=")
+		if !found {
+			value = name
 		}
-		if digits >= 2 && len(run)-digits >= 2 {
+		value = safe.Decode(value, true)
+		// A bare value, such as a version or a session token, is what
+		// the site gave every visitor. A payload has more than that.
+		if ownAddress(value) || !plain(value) && randomRun(value) {
 			return true
 		}
 	}
 	return false
 }
 
+// ownAddress reports a public IPv4 address standing alone in s that
+// unrelated senders do not share.
+func ownAddress(s string) bool {
+	for i := 0; i < len(s); {
+		j, dots := i, 0
+		for ; j < len(s) && (isDigit(s[j]) || s[j] == '.'); j++ {
+			if s[j] == '.' {
+				dots++
+			}
+		}
+		if j == i {
+			i++
+			continue
+		}
+		if dots == 3 && j-i <= 15 {
+			if a, err := netip.ParseAddr(s[i:j]); err == nil && a.IsGlobalUnicast() && !a.IsPrivate() &&
+				!slices.ContainsFunc(sharedAddresses, func(p netip.Prefix) bool { return p.Contains(a) }) {
+				return true
+			}
+		}
+		i = j
+	}
+	return false
+}
+
+func plain(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !isDigit(c) && !isLetter(c) && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// randomRun reports a run of 12 or more letters and digits that alternate
+// at least three times, as generated tokens and hexadecimal markers do. A
+// word with a number, such as HelloThinkPHP21, is part of a public payload.
+func randomRun(s string) bool {
+	for i := 0; i < len(s); {
+		j, changes := i, 0
+		for ; j < len(s) && (isDigit(s[j]) || isLetter(s[j])); j++ {
+			if j > i && isDigit(s[j]) != isDigit(s[j-1]) {
+				changes++
+			}
+		}
+		if j-i >= 12 && changes >= 3 {
+			return true
+		}
+		i = max(j, i+1)
+	}
+	return false
+}
+
+func isDigit(c byte) bool  { return c >= '0' && c <= '9' }
+func isLetter(c byte) bool { return c|0x20 >= 'a' && c|0x20 <= 'z' }
+
 // A repeated number, generic user agent, network prefix or proximity in
 // time alone is insufficient. Numeric routes are handled separately.
-func (c *collector) add(r *logs.Request, kind, value string, num uint64, context bool) {
+func (c *collector) add(r *logs.Request, kind, value string, num uint64, context bool) *group {
 	if _, err := netip.ParseAddr(r.IP); err != nil {
-		return
+		return nil
 	}
 	if c.byKey == nil {
 		if c.config == nil {
@@ -167,36 +320,47 @@ func (c *collector) add(r *logs.Request, kind, value string, num uint64, context
 		c.limited = true
 		g.rows[g.base+128+g.next] = rotationCandidate(r, kind, num, context)
 		g.next = (g.next + 1) % 128
-		return
+		return g
 	}
-	if c.count >= c.config.MaxCandidates || kind == "DISTRIBUTED-ENUM" && c.sequenceCount >= c.config.MaxNumeric ||
-		g != nil && len(g.rows) >= 1024 || g == nil && len(c.byKey) >= c.config.MaxKeys {
+	if c.full(kind, g == nil) || kind == "DISTRIBUTED-ENUM" && c.sequenceCount >= c.config.MaxNumeric ||
+		g != nil && len(g.rows) >= 1024 {
 		c.limited = true
-		return
+		return nil
 	}
 	if g == nil {
 		host, point := Scope(r)
 		g = &group{host: host, point: point}
 		c.byKey[k] = g
+		if kind == "SHARED-ATTACK" {
+			c.payloadKeys++
+		}
 	}
 	if g.peer != r.IP {
 		g.peer = strings.Clone(r.IP)
 		g.base = len(g.rows)
 		g.next = 0
+		g.peers++
 	}
 	g.rows = append(g.rows, rotationCandidate(r, kind, num, context))
-	c.count++
+	if kind == "SHARED-ATTACK" {
+		c.payloadCount++
+	} else {
+		c.count++
+	}
 	if kind == "DISTRIBUTED-ENUM" {
 		c.sequenceCount++
 	}
+	return g
 }
 
-func (g *group) addresses() int {
-	seen := map[string]bool{}
-	for _, row := range g.rows {
-		seen[row.record.IP] = true
+// full reports whether another observation, and with key a new key, of
+// this kind would exceed its budget. Specific payloads get a further
+// quarter of each budget.
+func (c *collector) full(kind string, key bool) bool {
+	if kind == "SHARED-ATTACK" {
+		return c.payloadCount >= c.config.MaxCandidates/4 || key && c.payloadKeys >= c.config.MaxKeys/4
 	}
-	return len(seen)
+	return c.count >= c.config.MaxCandidates || key && len(c.byKey)-c.payloadKeys >= c.config.MaxKeys
 }
 
 // Compact only on saturation. Until then there is no sampling loss.
@@ -256,6 +420,10 @@ func numericPath(path string) (string, uint64, bool) {
 
 func (c *collector) groups() []Rotation {
 	out := []Rotation{}
+	// subjects holds what each group shares, the script or payload, to
+	// find a group that another one already explains.
+	var subjects []groupKey
+	shells := map[groupKey][]Rotation{}
 	for k, g := range c.byKey {
 		if len(g.rows) < 2 {
 			continue
@@ -267,13 +435,27 @@ func (c *collector) groups() []Rotation {
 		if k.kind == "DISTRIBUTED-ENUM" {
 			ranges = numericRanges(g.rows)
 		}
-		if k.kind == "SHARED-ATTACK" && g.addresses() > maxSharedAttack {
-			continue
-		}
+		start := len(out)
 		for _, rows := range ranges {
 			out = g.appendMatches(out, k.kind, rows)
 		}
+		subject := groupKey{k.app, k.value, ""}
+		for range out[start:] {
+			subjects = append(subjects, subject)
+		}
+		if k.kind == "SHARED-SHELL" {
+			shells[subject] = slices.Clone(out[start:])
+		}
 	}
+	// A shell group says all that a numbered-script group of the same
+	// script and addresses at the same time says.
+	kept := out[:0]
+	for i, r := range out {
+		if r.Rule != "SHARED-SCRIPT" || !slices.ContainsFunc(shells[subjects[i]], r.within) {
+			kept = append(kept, r)
+		}
+	}
+	out = kept
 	slices.SortFunc(out, func(a, b Rotation) int {
 		return cmp.Or(
 			cmp.Compare(priority(b.Priority), priority(a.Priority)),
@@ -289,6 +471,13 @@ func (c *collector) groups() []Rotation {
 	return slices.CompactFunc(out, func(a, b Rotation) bool {
 		return a.Rule == b.Rule && a.Application == b.Application && a.Point == b.Point && a.First == b.First && a.Last == b.Last && slices.Equal(a.Addresses, b.Addresses) && a.Evidence[0].Where == b.Evidence[0].Where
 	})
+}
+
+// within reports a group whose addresses all belong to g and whose time
+// overlaps g's.
+func (r Rotation) within(g Rotation) bool {
+	return !r.First.After(g.Last) && !g.First.After(r.Last) &&
+		!slices.ContainsFunc(r.Addresses, func(a string) bool { return !slices.Contains(g.Addresses, a) })
 }
 
 func (g *group) appendMatches(out []Rotation, kind string, rows []candidate) []Rotation {
@@ -387,7 +576,10 @@ func (g *group) matchGroup(kind string, rows []candidate, counts distribution) (
 		}
 		out.Reason = "Multiple addresses requested the same numbered server script within 24 hours, including a 2xx response. Check deployment records."
 	case "SHARED-SHELL":
-		out.Reason = "Several addresses got a 2xx with a body from the same rarely used server script within seven days, in an upload or temporary folder or with a matching request. Check the script for a web shell and compare the requests' parameters."
+		if !g.answeredOnly(peers) {
+			return out, false
+		}
+		out.Reason = "Several addresses got a 2xx with a body from the same rarely used server script within seven days, in an upload or temporary folder or with commands in the requests. Check the script for a web shell and compare the requests' parameters."
 		out.Severity = high
 	case "SHARED-ATTACK":
 		if !strong {
@@ -427,8 +619,17 @@ func (g *group) matchGroup(kind string, rows []candidate, counts distribution) (
 		if out.Requests == 0 {
 			out.First = row.record.Time
 		}
-		out.Last = row.record.Time
+		out.First, out.Last = minTime(out.First, row.record.Time), maxTime(out.Last, row.record.Time)
 		out.Requests++
+		if m := row.merged; m != nil {
+			out.First, out.Last = minTime(out.First, m.first), maxTime(out.Last, m.last)
+			out.Requests += m.requests
+			out.Blocked += m.blocked
+			out.OriginResponses += m.origin
+			for outcome, n := range m.outcomes {
+				out.Responses[outcome] += n
+			}
+		}
 		// Context wins first. Among equivalent examples prefer a
 		// non-block, so mixed outcomes do not appear fully blocked.
 		weight := 0
@@ -460,6 +661,18 @@ func (g *group) matchGroup(kind string, rows []candidate, counts distribution) (
 	}
 	slices.Sort(out.Addresses)
 	return out, kind != "DISTRIBUTED-ENUM" && kind != "DISTRIBUTED-AUTH" || len(out.Addresses) >= 3
+}
+
+// answeredOnly reports whether every client that got a body from the
+// script, when the group lists them, is one of the peers.
+func (g *group) answeredOnly(peers map[string]int) bool {
+	answered := 0
+	for ip := range peers {
+		if slices.Contains(g.only, id(ip)) {
+			answered++
+		}
+	}
+	return answered == len(g.only)
 }
 
 func couldBeTask(s string) bool {
