@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -43,8 +44,8 @@ func inspect(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "Sampled %d lines, %d headers and %d unrecognized lines.\nFormats %v\nAvailable fields %v\n",
-		s.Lines, s.Headers, s.Skipped, s.Formats, s.Available)
+	_, err = fmt.Fprintf(out, "Sampled %d lines, %d headers and %d unrecognized lines.\nFormats %s\nAvailable fields %s\n",
+		s.Lines, s.Headers, s.Skipped, counts(s.Formats), counts(s.Available))
 	if err != nil {
 		return err
 	}
@@ -52,4 +53,21 @@ func inspect(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 		return errors.New("mixed or uncertain sample. Review the layout and specify --format for one supported format")
 	}
 	return nil
+}
+
+// counts lists each name with its count, such as "combined:2 csv:1", in
+// name order, or "none".
+func counts(m map[string]int) string {
+	if len(m) == 0 {
+		return "none"
+	}
+	names := make([]string, 0, len(m))
+	for name := range m {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for i, name := range names {
+		names[i] = name + ":" + strconv.Itoa(m[name])
+	}
+	return strings.Join(names, " ")
 }

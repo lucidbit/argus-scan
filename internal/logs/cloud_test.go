@@ -185,3 +185,51 @@ func TestDelimitedExports(t *testing.T) {
 		t.Error("two time columns accepted")
 	}
 }
+
+// Elastic, Azure Monitor Logs and Sentinel exports name the same fields
+// their own way.
+func TestSIEMExports(t *testing.T) {
+	for _, tc := range []struct {
+		name, header, row, time, method, uri string
+		status, origin                       int
+	}{
+		{"Kibana ECS", `"@timestamp","source.ip","http.request.method","url.original","http.response.status_code","user_agent.original"`,
+			`"2026-11-10T10:00:00.000Z","198.51.100.1",GET,"/a?b=1",200,"curl/8"`, "2026-11-10T10:00:00Z", "GET", "/a?b=1", 200, 0},
+		{"no method column", `"@timestamp","source.ip","url.full","http.response.status_code"`,
+			`"2026-11-10T10:00:00.000Z","198.51.100.1","https://shop.example.com/a?b=1",404`, "2026-11-10T10:00:00Z", "", "/a?b=1", 404, 0},
+		{"Log Analytics W3CIISLog", `"TimeGenerated [UTC]","sSiteName","csMethod","csUriStem","csUriQuery","cIP","csUserAgent","scStatus","scBytes"`,
+			`"11/10/2026, 12:05:09.120 PM","W3SVC1","POST","/login.aspx","r=1","198.51.100.1","Mozilla/5.0","302","120"`, "2026-11-10T12:05:09.12Z", "POST", "/login.aspx?r=1", 302, 0},
+		{"midnight", `"TimeGenerated [UTC]","cIP","csMethod","csUriStem","scStatus"`,
+			`"11/10/2026, 12:00:00 AM","198.51.100.1","GET","/","200"`, "2026-11-10T00:00:00Z", "GET", "/", 200, 0},
+		{"AzureDiagnostics", `"TimeGenerated [UTC]","clientIP_s","httpMethod_s","requestUri_s","requestQuery_s","httpStatus_d","serverStatus_s"`,
+			`"11/10/2026, 1:00:00.000 PM","198.51.100.1","GET","/a","b=1","502","503"`, "2026-11-10T13:00:00Z", "GET", "/a?b=1", 502, 503},
+	} {
+		var p Parser
+		if _, f := p.Parse(tc.header); f != "header" {
+			t.Errorf("%s: header not read", tc.name)
+			continue
+		}
+		r, f := p.Parse(tc.row)
+		if f != "csv" || r.IP != "198.51.100.1" || r.Method != tc.method || r.URI() != tc.uri || r.Status != tc.status || r.OriginStatus != tc.origin ||
+			r.Time.Format("2006-01-02T15:04:05.999Z") != tc.time {
+			t.Errorf("%s: %q %s %+v", tc.name, f, r.Time.Format("2006-01-02T15:04:05.999Z"), r)
+		}
+	}
+	// A twelve-hour time is read only from a column that says UTC, and a
+	// local time column is no header.
+	var plain Parser
+	if _, f := plain.Parse(`time,cIP,csMethod,csUriStem,scStatus`); f != "header" {
+		t.Fatal("plain header")
+	}
+	if _, f := plain.Parse(`"11/10/2026, 1:00:00 PM",198.51.100.1,GET,/,200`); f != "" {
+		t.Error("twelve-hour time without a zone accepted")
+	}
+	var local Parser
+	if _, f := local.Parse(`"TimeGenerated [Local Time]",cIP,csMethod,csUriStem,scStatus`); f == "header" {
+		t.Error("local time column read as a header")
+	}
+	var agent Parser
+	if _, f := agent.Parse(`"TimeGenerated [UTC]",cIP,csUserAgent [UTC],csUriStem`); f == "header" {
+		t.Error("[UTC] on a column other than the time accepted")
+	}
+}
