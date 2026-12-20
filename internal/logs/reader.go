@@ -193,17 +193,46 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 	stats := Stats{Formats: map[string]int{}, Files: []FileStats{}, Unread: []string{}, Errors: map[string]string{}}
 	remaining := maxExpanded
 	var total, done int64
+	// A named member counts as its archive, which progress moves through.
+	size := func(in Input) int64 {
+		switch {
+		case in.Info != nil:
+			return in.Info.Size()
+		case in.Archive != nil:
+			return in.Archive.Size()
+		}
+		return 0
+	}
 	basePaths := map[string]string{}
 	for _, input := range files {
-		if input.Info != nil {
-			total += input.Info.Size()
-		}
+		total += size(input)
 		base := filepath.Base(input.Path)
 		if other, seen := basePaths[base]; seen && other != input.Path {
 			basePaths[base] = ""
 		} else {
 			basePaths[base] = input.Path
 		}
+	}
+	// Progress through an archive follows its bytes: the position of a tar
+	// stream, or of the zip member being read.
+	var outer struct {
+		stream, member *countingReader
+		at             unit
+	}
+	position := func(u unit, offset int64) int64 {
+		switch {
+		case u.depth == 0:
+			return offset
+		case outer.stream != nil:
+			return outer.stream.n
+		case outer.member != nil && outer.at.span[1] > outer.at.span[0]:
+			read := outer.at.span[1] - outer.at.span[0]
+			if outer.at.unpacked > 0 {
+				read = int64(float64(read) * min(1, float64(outer.member.n)/float64(outer.at.unpacked)))
+			}
+			return outer.at.span[0] + read
+		}
+		return 0
 	}
 	var visit func(u unit) error
 	visit = func(u unit) error {
@@ -218,10 +247,7 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 			}
 			msg := name
 			if total > 0 && u.path != "-" {
-				if u.depth > 0 {
-					offset = 0
-				}
-				percent := min(100, int(100*float64(done+offset)/float64(total)))
+				percent := min(100, int(100*float64(done+position(u, offset))/float64(total)))
 				msg = fmt.Sprintf("%d%% of %s", percent, name)
 				if len(files) > 1 {
 					msg = fmt.Sprintf("%d%% of %s files (now %s)", percent, safe.Count(len(files)), name)
@@ -244,6 +270,15 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 			return nil
 		}
 		defer o.close()
+		switch {
+		case u.depth == 0:
+			outer.stream, outer.member = nil, nil
+			if _, ok := o.archive.(tarArchive); ok {
+				outer.stream = o.counted
+			}
+		case u.depth == 1 && outer.stream == nil:
+			outer.member, outer.at = o.counted, u
+		}
 		if o.archive != nil {
 			// The archive's own entry precedes its members. Its digest and
 			// member count are known once every member is read.
@@ -372,6 +407,7 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 			u.name = input.Path
 		}
 		var err error
+		outer.stream, outer.member = nil, nil
 		if strings.Contains(input.Path, MemberSeparator) {
 			// A named member is read alone, as its own source.
 			var fatal error
@@ -394,9 +430,7 @@ func ReadSelected(ctx context.Context, files []Input, stdin io.Reader, progress 
 		if err != nil {
 			return stats, err
 		}
-		if input.Info != nil {
-			done += input.Info.Size()
-		}
+		done += size(input)
 	}
 	stats.Observations = stats.Requests
 	cal.finish(&stats, sel)

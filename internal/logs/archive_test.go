@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -521,5 +522,35 @@ func TestMemberInputs(t *testing.T) {
 	}
 	if files, _ := Expand([]string{path + "!/a.log", dir}); len(files) != 2 {
 		t.Errorf("member of a scanned archive kept: %+v", files)
+	}
+}
+
+// Progress moves through an archive's members, not only between inputs.
+func TestArchiveProgress(t *testing.T) {
+	dir := t.TempDir()
+	var entries []tarEntry
+	var members []member
+	for i := 0; i < 4; i++ {
+		data := logLines(fmt.Sprintf("192.0.%d", i), 9000)
+		entries = append(entries, tarEntry{tar.Header{Name: fmt.Sprintf("m%d.log", i)}, data})
+		members = append(members, member{fmt.Sprintf("m%d.log", i), data})
+	}
+	os.WriteFile(filepath.Join(dir, "logs.tar.gz"), gz(tarOf(t, entries...)), 0o600)
+	os.WriteFile(filepath.Join(dir, "logs.zip"), zipOf(t, members...), 0o600)
+	for _, name := range []string{"logs.tar.gz", "logs.zip"} {
+		files, _ := Expand([]string{filepath.Join(dir, name)})
+		var percents []int
+		_, err := ReadSelected(context.Background(), files, nil, func(_, msg string) {
+			var p int
+			if _, err := fmt.Sscanf(msg, "%d%%", &p); err == nil {
+				percents = append(percents, p)
+			}
+		}, Selection{}, func(Request) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(percents) < 4 || percents[len(percents)-1] < 50 || !slices.IsSorted(percents) {
+			t.Errorf("%s: progress %v", name, percents)
+		}
 	}
 }

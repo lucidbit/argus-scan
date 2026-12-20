@@ -119,6 +119,10 @@ type unit struct {
 	// streamed marks a tar member, whose bytes count against the expansion
 	// budget as the archive stream is read.
 	streamed bool
+	// span is where a zip member's compressed data lies in its archive,
+	// and unpacked its size once decompressed, for progress.
+	span     [2]int64
+	unpacked int64
 }
 
 // opened is a unit's text, or the archive it holds.
@@ -185,11 +189,14 @@ func openUnit(ctx context.Context, u unit, remaining *int64, digest io.Writer) (
 		stream := &budgetReader{r: text, remaining: remaining}
 		return &opened{counted: counted, archive: tarArchive{stream}, rest: stream, close: closeAll}, ctx.Err()
 	}
-	data, size, cleanup, err := randomAccess(u, raw, br, text, counted, closeText, remaining)
+	data, size, cleanup, err := randomAccess(u, raw, br, text, counted, closeText, remaining, digest != io.Discard)
 	if err != nil {
 		return nil, err
 	}
 	z, err := zip.NewReader(data, size)
+	if errors.Is(err, zip.ErrFormat) {
+		err = fmt.Errorf("%w. A ZIP keeps its directory at the end, so a truncated or damaged archive must be repaired first, for example with zip -FF", err)
+	}
 	if err != nil {
 		cleanup()
 		return nil, fmt.Errorf("reading zip archive: %w", err)
@@ -228,14 +235,17 @@ func (b *budgetReader) Read(p []byte) (int, error) {
 }
 
 // randomAccess gives a zip archive's bytes the random access that its
-// members need. A file on disk is read in place after it is hashed. An
-// archive inside a compressed stream or another archive is spooled to
-// temporary storage, which counts against the expansion budget.
-func randomAccess(u unit, raw io.ReadCloser, br, text *bufio.Reader, counted *countingReader, closeText func(), remaining *int64) (io.ReaderAt, int64, func(), error) {
+// members need. A file on disk is read in place, after it is hashed when
+// its digest is recorded. An archive inside a compressed stream or another
+// archive is spooled to temporary storage, which counts against the
+// expansion budget.
+func randomAccess(u unit, raw io.ReadCloser, br, text *bufio.Reader, counted *countingReader, closeText func(), remaining *int64, hashed bool) (io.ReaderAt, int64, func(), error) {
 	if u.disk != "" && text == br {
-		if _, err := io.Copy(io.Discard, br); err != nil {
-			raw.Close()
-			return nil, 0, nil, err
+		if hashed {
+			if _, err := io.Copy(io.Discard, br); err != nil {
+				raw.Close()
+				return nil, 0, nil, err
+			}
 		}
 		file, ok := raw.(*os.File)
 		if !ok {
@@ -332,8 +342,12 @@ func (z zipArchive) each(parent unit, visit func(unit) error) (int, error) {
 			return r, err
 		}
 		n++
-		if err := visit(unit{path: parent.path + MemberSeparator + f.Name, name: parent.name + MemberSeparator + f.Name,
-			size: int64(min(f.CompressedSize64, 1<<62)), open: open, depth: parent.depth + 1}); err != nil {
+		m := unit{path: parent.path + MemberSeparator + f.Name, name: parent.name + MemberSeparator + f.Name,
+			size: int64(min(f.CompressedSize64, 1<<62)), open: open, depth: parent.depth + 1, unpacked: int64(min(f.UncompressedSize64, 1<<62))}
+		if at, err := f.DataOffset(); err == nil {
+			m.span = [2]int64{at, at + m.size}
+		}
+		if err := visit(m); err != nil {
 			return n, err
 		}
 	}
@@ -366,7 +380,8 @@ func (t tarArchive) each(parent unit, visit func(unit) error) (int, error) {
 			return n, fmt.Errorf("archive has more than %d members", maxArchiveMembers)
 		}
 		n++
-		name := strings.TrimPrefix(h.Name, "./")
+		// GNU tar -P keeps a leading slash. Members read the same either way.
+		name := strings.TrimLeft(strings.TrimPrefix(h.Name, "./"), "/")
 		if err := visit(unit{path: parent.path + MemberSeparator + name, name: parent.name + MemberSeparator + name,
 			size: h.Size, open: func() (io.ReadCloser, error) { return io.NopCloser(tr), nil }, depth: parent.depth + 1, streamed: true}); err != nil {
 			return n, err
