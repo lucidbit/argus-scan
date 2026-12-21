@@ -34,7 +34,7 @@ func TestHelpAndErrors(t *testing.T) {
 		code int
 		part string
 	}{
-		{"", 1, "Usage:"}, {"--version", 0, "argus 0.8.0"}, {"--help", 0, "severity"},
+		{"", 1, "Usage:"}, {"--version", 0, "argus 0.9.0"}, {"--help", 0, "severity"},
 		{"-h", 0, "--details"}, {"--details", 1, "path"}, {"--bad", 1, "unknown option"},
 		{"missing-file.log", 1, "missing-file.log"}, {"-o", 1, "report path"},
 		{"--output=", 1, "empty output"}, {"other", 1, "other"},
@@ -72,7 +72,7 @@ func TestTextModes(t *testing.T) {
 		}
 	}
 	code, out, err = invoke("", "--experimental=ai-assessment", "--plain", fixture, "--details")
-	if code != 2 || err != "" || !strings.HasPrefix(out, "Argus 0.8.0\n  Logs") || strings.Contains(out, "█") {
+	if code != 2 || err != "" || !strings.HasPrefix(out, "Argus 0.9.0\n  Logs") || strings.Contains(out, "█") {
 		t.Fatalf("code %d stderr %q", code, err)
 	}
 	flat = strings.Join(strings.Fields(out), " ")
@@ -103,7 +103,7 @@ func TestJSONReport(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Tool != "argus" || doc.Version != "0.8.0" || doc.Read.Requests != 1013 || doc.Read.Addresses != 26 || doc.Read.Visits != 26 || len(doc.Flagged) != 11 || len(doc.Rest.Hinted) != 1 {
+	if doc.Tool != "argus" || doc.Version != "0.9.0" || doc.Read.Requests != 1013 || doc.Read.Addresses != 26 || doc.Read.Visits != 26 || len(doc.Flagged) != 11 || len(doc.Rest.Hinted) != 1 {
 		t.Fatal("bad report counts")
 	}
 	sum := doc.Rest.Requests
