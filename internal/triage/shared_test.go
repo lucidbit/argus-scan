@@ -102,6 +102,32 @@ func TestSharedShellAcrossDays(t *testing.T) {
 		!g[0].Last.Equal(base.Add(14*day+6*time.Hour+20*time.Second)) || g[0].Requests != 15*3+3 {
 		t.Errorf("daily use: %+v", g)
 	}
+	// A year of daily use from three addresses, past the days one address
+	// keeps apart, is still one group that counts every request. A second
+	// address that came back only on the last day of a long use joins it.
+	var year, late []visitRow
+	for _, ip := range []string{"147.45.112.3", "147.45.113.77", "185.220.101.9"} {
+		for d := 0; d < 400; d++ {
+			year = append(year, use(ip, time.Duration(d)*day, 200)...)
+		}
+	}
+	for d := 0; d < 200; d++ {
+		late = append(late, use("147.45.112.3", time.Duration(d)*day, 200)...)
+	}
+	late = append(late, use("185.220.101.9", 199*day+time.Hour, 200)...)
+	for name, want := range map[string]struct {
+		rows     []visitRow
+		requests int
+		last     time.Duration
+	}{
+		"a year":        {year, 3 * 400 * 3, 399*day + 20*time.Second},
+		"a late return": {late, 200*3 + 3, 199*day + time.Hour + 20*time.Second},
+	} {
+		if g := groupsOf(runVisits(want.rows), "SHARED-SHELL"); len(g) != 1 || g[0].Requests != want.requests ||
+			!g[0].First.Equal(base) || !g[0].Last.Equal(base.Add(want.last)) {
+			t.Errorf("%s: %+v", name, g)
+		}
+	}
 	// Use that stops for more than a week starts another group.
 	var apart []visitRow
 	for _, d := range []time.Duration{0, 1, 10, 11} {
@@ -235,6 +261,21 @@ func TestLinkBudget(t *testing.T) {
 	}
 	if c.linkKeys != 2*maxLinksPerAddress || c.linkCount != 2*maxLinksPerAddress || c.count != 0 || c.limited {
 		t.Fatalf("keys %d, observations %d and %d, limited %v", c.linkKeys, c.linkCount, c.count, c.limited)
+	}
+	// Trimming a group gives its observations back to its own budget.
+	c = collector{config: DefaultConfig()}
+	for i := 0; i < 1100; i++ {
+		r.IP = fmt.Sprintf("203.0.113.%d", i/400+1)
+		c.add(&r, "SHARED-SHELL", "shell", 0, true)
+	}
+	if n := len(c.byKey[groupKey{id(r.Scope), id("shell"), "SHARED-SHELL"}].rows); c.linkCount != n || c.count != 0 {
+		t.Fatalf("%d rows, observations %d and %d", n, c.linkCount, c.count)
+	}
+	c, r.IP = collector{config: DefaultConfig()}, "198.51.100.4"
+	for _, kind := range []string{"SHARED-SHELL", "SHARED-ATTACK"} {
+		for i := 0; i < maxLinksPerAddress+10; i++ {
+			c.addDaily(&r, kind, fmt.Sprint("value", i), true)
+		}
 	}
 	// A campaign gives its observations back.
 	for i := 0; i <= maxSharedAttack; i++ {

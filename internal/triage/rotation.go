@@ -131,7 +131,9 @@ func ordinaryRead(r *logs.Request) bool {
 // addDaily keeps one observation of each address and value per UTC day
 // and counts the address's other ones that day with it, sparing the shared
 // candidate budget for rules that only need to know when an address took
-// part. The sorter feeds one client at a time, in time order. The first
+// part. Past maxDailyRows days, the last observation counts the address's
+// later ones too, so a group never needs trimming and its counts stay
+// exact. The sorter feeds one client at a time, in time order. The first
 // observation with context takes the place of one without.
 func (c *collector) addDaily(r *logs.Request, kind, value string, context bool) *group {
 	g := c.byKey[groupKey{id(r.Scope), id(value), kind}]
@@ -139,7 +141,7 @@ func (c *collector) addDaily(r *logs.Request, kind, value string, context bool) 
 		return g
 	}
 	if g != nil && g.peer == r.IP && len(g.rows) > g.base {
-		if last := &g.rows[len(g.rows)-1]; sameDay(last.record.Time, r.Time) {
+		if last := &g.rows[len(g.rows)-1]; sameDay(last.record.Time, r.Time) || len(g.rows)-g.base >= maxDailyRows {
 			if context && !last.context {
 				merged := last.merged.with(last.record.Time, last.record.EdgeAction, last.record.OriginStatus, last.record.Outcome)
 				*last = rotationCandidate(r, kind, 0, context)
@@ -199,10 +201,13 @@ func maxTime(a, b time.Time) time.Time {
 // maxSharedAttack is the most addresses that can share a specific attack
 // request. More are a campaign or a common scanner payload.
 // maxLinksPerAddress is the most scripts, and specific payloads, kept from
-// one address.
+// one address. maxDailyRows is the most days of one address that a group
+// keeps apart: with at most rareClients or maxSharedAttack addresses, a
+// group stays below the 1024 rows that would make add trim it.
 const (
 	maxSharedAttack    = 5
 	maxLinksPerAddress = 32
+	maxDailyRows       = 128
 )
 
 // Addresses that payloads from unrelated senders share: public DNS
@@ -220,7 +225,7 @@ var sharedAddresses = []netip.Prefix{
 }
 
 // specificPayload reports a request that carries something of its sender's
-// own: a public IP address, such as a download or callback server, or a
+// own: a public IPv4 address, such as a download or callback server, or a
 // random token in a query value, such as an out-of-band host name or a
 // marker that one tool run generated. Public payloads such as
 // ../../etc/passwd, ' OR 1=1 or the cloud metadata address reach a site
@@ -322,7 +327,11 @@ func (c *collector) add(r *logs.Request, kind, value string, num uint64, context
 	if g != nil && len(g.rows) >= 1024 && !g.capped {
 		removed := g.reservePeers()
 		c.limited = true
-		c.count -= removed
+		if links(kind) {
+			c.linkCount -= removed
+		} else {
+			c.count -= removed
+		}
 		if kind == "DISTRIBUTED-ENUM" {
 			c.sequenceCount -= removed
 		}
@@ -505,15 +514,23 @@ func (g *group) appendMatches(out []Rotation, kind string, rows []candidate) []R
 		window = 10 * time.Minute
 	case "SHARED-SHELL", "SHARED-ATTACK":
 		// A group of these continues while each use comes within seven
-		// days of the one before, so a script or payload in use for weeks
-		// is one lead. A window the other rules test lies within one run.
-		for start, end := 0, 1; end <= len(rows); end++ {
-			if end == len(rows) || rows[end].record.Time.Sub(rows[end-1].record.Time) > 7*24*time.Hour {
+		// days of the latest one before it, counted ones included, so a
+		// script or payload in use for weeks is one lead. A window the
+		// other rules test lies within one run.
+		reach := time.Time{}
+		for start, end := 0, 0; end <= len(rows); end++ {
+			if end == len(rows) || end > start && rows[end].record.Time.Sub(reach) > 7*24*time.Hour {
 				if incident, ok := g.matchGroup(kind, rows[start:end], distribution{}); ok {
 					incident.Application, incident.Point = g.host, g.point
 					out = append(out, incident)
 				}
 				start = end
+			}
+			if end < len(rows) {
+				if end == start {
+					reach = time.Time{}
+				}
+				reach = maxTime(reach, rows[end].lastUse())
 			}
 		}
 		return out
@@ -684,6 +701,14 @@ func (g *group) matchGroup(kind string, rows []candidate, counts distribution) (
 	}
 	slices.Sort(out.Addresses)
 	return out, kind != "DISTRIBUTED-ENUM" && kind != "DISTRIBUTED-AUTH" || len(out.Addresses) >= 3
+}
+
+// lastUse is the time of the latest observation that row stands for.
+func (row *candidate) lastUse() time.Time {
+	if row.merged != nil {
+		return maxTime(row.record.Time, row.merged.last)
+	}
+	return row.record.Time
 }
 
 // answeredOnly reports whether every client that got a body from the
