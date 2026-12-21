@@ -50,9 +50,21 @@ func addDistinct(keys []key, k key, maximum int) []key {
 type route struct {
 	small        int
 	largestSmall int64
-	firstClient  key
-	shared       bool
+	// clients holds the distinct clients that got a body, in the order
+	// they appeared, up to one more than a rarely used route can have.
+	clients []key
 }
+
+// rareClients is the most clients a rarely used script can have.
+const rareClients = 5
+
+func (a *route) rare() bool { return a != nil && len(a.clients) <= rareClients }
+
+// only reports a route that answered this one client and no other.
+func (a *route) only(client key) bool {
+	return a != nil && len(a.clients) == 1 && a.clients[0] == client
+}
+
 type routeKey struct{ app, path key }
 type Baseline struct {
 	MaxPaths              int
@@ -81,13 +93,13 @@ func (b *Baseline) Observe(row logs.Request) {
 	a := b.routes[routeID]
 	if a == nil {
 		if len(b.routes) < b.MaxPaths {
-			a = &route{firstClient: id(r.IP)}
+			a = &route{clients: []key{id(r.IP)}}
 			b.routes[routeID] = a
 		} else {
 			b.RouteLimit = true
 		}
-	} else if !a.shared && a.firstClient != id(r.IP) {
-		a.shared = true
+	} else {
+		a.clients = addDistinct(a.clients, id(r.IP), rareClients+1)
 	}
 	if a != nil && r.Size < 1_000_000 {
 		a.small++

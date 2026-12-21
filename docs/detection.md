@@ -242,6 +242,8 @@ The following groups are independent leads. Each retains a separate original ref
 | `SHARED-INTENT` | At least two addresses share a task-like token with testing context on at least one observation within 24 hours |
 | `SHARED-SCRIPT` | At least two addresses request the same numbered script in 24 hours with a 2xx response and independent request-pattern, testing-marker or upload-directory context |
 | `SHARED-PROBE` | At least three addresses repeat the same matching method, nontrivial target and client label in ten minutes |
+| `SHARED-SHELL` | At least two addresses get a 2xx with a body from the same server script within seven days, numbered or not, and at most five clients got a body from it in the supplied logs. Elsewhere than an upload or temporary folder, the requests must match command injection and the script must have answered no other client. A group continues while each use comes within seven days of the one before. High severity. It replaces a `SHARED-SCRIPT` group of the same script, addresses and time |
+| `SHARED-ATTACK` | Two to five addresses send the same matching method and target, at least 24 characters with a query or an encoded path, within seven days, and at least one gets a 2xx with a body. The target carries something of the sender's own: a public IPv4 address other than a well-known DNS resolver or a reserved range, or a run of 12 or more letters and digits that alternate at least three times, in a query value that is more than a bare word. A payload sent by more than five addresses is a campaign and is not linked. A group continues while each use comes within seven days of the one before. Medium severity |
 | `DISTRIBUTED-ENUM` | At least three interleaved peers, two requests each, and 12 distinct numeric IDs on one route within ten minutes. IDs fill at least 80% of the interval and peer changes reach half the distinct count |
 | `DISTRIBUTED-AUTH` | At least 12 interleaved POST refusals on one login route with the same non-browser label in ten minutes, with at least two observations from each of three or more peers. Address changes must reach half the contributing request count |
 
@@ -249,7 +251,7 @@ The two distributed rules test rolling windows in time order. For numeric routes
 
 **Batch jobs.** An enumeration keeps high severity and receives medium priority if at least three cycles of the same peers take turns at equal, positive intervals reading consecutive IDs. This requires a known application, unchanged nonempty client label, unchanged logged user field, plain GETs without queries and HTTP 200 responses. Coarse timing, a refusal, a differing upstream status, a testing marker, a request-pattern match, an address indicator or saturation of the key prevents this adjustment. A scheduled worker and an automated enumeration can produce identical logs. Check worker identities and schedules. Use `--allow` only for independently verified addresses and dates because it excludes all matching traffic.
 
-When a rotation key fills its 1,024 slots, Argus preserves up to the first and latest 128 samples per busy client to leave room for others and records reduced coverage. Common application identifiers, shared scripts, batch clients and authorized tests can mimic rotation. A shared IP prefix or browser alone is never enough.
+When a rotation key fills its 1,024 slots, Argus preserves up to the first and latest 128 samples per busy client to leave room for others and records reduced coverage. Common application identifiers, shared scripts, batch clients and authorized tests can mimic rotation. `SHARED-SHELL` and `SHARED-ATTACK` keep one observation per address, target and UTC day, preferring one with a 2xx, and count the others with it. Past 128 days of one address, its last observation counts its later ones too, so these groups never fill and their counts stay exact. They never link on a client label: labels are shared by too many unrelated clients. An address with more than 32 such scripts or specific payloads is a scanner spraying requests or making a new token for each, so Argus keeps only its first 32 of each. These two rules get a further quarter of `max_rotation_keys` and `max_rotation_candidates` of their own, so a scanner cannot crowd out the other rules. A shared IP prefix or browser alone is never enough.
 
 ## Attack attribution
 
@@ -317,9 +319,9 @@ Pass `--config FILE` to load one local JSON object of up to 64 KiB. All settings
 | `max_routes_per_visit` | 1,024 | 8,192 | Route states within each visit |
 | `max_baseline_paths` | 32,768 | 262,144 | Scoped paths tracked for response size and client baselines |
 | `max_join_ids` | 32,768 | 131,072 | Distinct request IDs indexed across files. The separate 8 MiB header budget still applies |
-| `max_rotation_candidates` | 32,768 | 131,072 | Total observations for possible shared activity |
+| `max_rotation_candidates` | 32,768 | 131,072 | Total observations for possible shared activity. `SHARED-SHELL` and `SHARED-ATTACK` get a further quarter of this number |
 | `max_numeric_candidates` | 20,000 | 100,000 | Numeric-route observations within the overall candidate budget |
-| `max_rotation_keys` | 4,096 | 16,384 | Rotation keys. Each still holds at most 1,024 observations |
+| `max_rotation_keys` | 4,096 | 16,384 | Rotation keys. Each still holds at most 1,024 observations. `SHARED-SHELL` and `SHARED-ATTACK` get a further quarter of this number |
 | `requests_per_minute` | 60 | 100,000 | Low severity for `HIGH-RATE` |
 | `burst_per_minute` | 300 | 100,000 | Medium severity for `HIGH-RATE` and no routine discount |
 | `auth_failures_per_hour` | 10 | 99 | Medium severity for `AUTH-FAIL`. Five distinct account names also qualify |
