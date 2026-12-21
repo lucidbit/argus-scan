@@ -52,6 +52,7 @@ Check **Coverage in UTC** for gaps and look for skipped records before relying o
 | Inspect the top five visits | `./argus access.log --details --top 5` |
 | Save ranked findings | `./argus access.log -o review.json` |
 | Export all findings | `./argus access.log --events -o events.jsonl` |
+| List every request of each finding and of chosen addresses | `./argus ./logs --timeline --ip 203.0.113.7 -o review` |
 | Share counts only | `./argus access.log --share` |
 | Check a saved report | `./argus verify review.json` |
 
