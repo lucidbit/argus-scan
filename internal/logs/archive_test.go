@@ -489,7 +489,7 @@ func TestTarStream(t *testing.T) {
 				_, err := child.archive.each(m, func(unit) error { return nil })
 				return err
 			}
-			return readText(context.Background(), child, &remaining, func([]byte, int64, int64) error { return nil })
+			return readText(context.Background(), child, &remaining, func([]byte, int64, int64) error { return nil }, nil)
 		})
 		o.close()
 		if !errors.Is(err, tc.want) && err != tc.want {

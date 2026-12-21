@@ -23,7 +23,7 @@ type limits struct {
 	runs, fanIn    int
 }
 
-var defaults = limits{run: 32 << 20, visit: 8 << 20, disk: 64 << 30, retained: 64 << 20, runs: 8192, fanIn: 32}
+var defaults = limits{run: 32 << 20, visit: 8 << 20, disk: 64 << 30, retained: 64 << 20, runs: 8192, fanIn: 64}
 
 type sorter struct {
 	limits limits
@@ -32,6 +32,17 @@ type sorter struct {
 	used   int
 	dir    string
 	paths  []string
+	// A full batch is sorted and written in the background while the next
+	// one fills. pending delivers the result of the write in flight, and
+	// spare is the buffer it returned.
+	pending chan spilled
+	spare   []logs.Request
+}
+
+type spilled struct {
+	batch []logs.Request
+	err   error
+	used  int64 // bytes of temporary storage written
 }
 
 func compare(a, b *logs.Request) int {
@@ -55,16 +66,32 @@ func weight(r logs.Request) int {
 	return 472 + max(r.SourceBytes, fields) + len(r.File) + len(r.Scope) + len(r.Forwarded) + len(r.Peer) + len(r.RequestID) + len(r.Headers)
 }
 
+// add holds a record. Two batches can exist at once, one filling and one
+// being written, so each takes half of the run allowance.
 func (s *sorter) add(r logs.Request) error {
 	s.batch = append(s.batch, r)
 	s.used += weight(r)
-	if s.used >= s.limits.run {
+	if s.used >= max(1, s.limits.run/2) {
 		return s.spill()
 	}
 	return nil
 }
 
+// wait returns the result of the write in flight, if any.
+func (s *sorter) wait() error {
+	if s.pending == nil {
+		return nil
+	}
+	done := <-s.pending
+	s.pending, s.spare = nil, done.batch
+	s.limits.disk -= done.used
+	return done.err
+}
+
 func (s *sorter) cleanup() error {
+	// A write still in flight after a failed scan must end before its
+	// directory is removed. The scan has already reported the failure.
+	_ = s.wait()
 	if s.dir != "" {
 		return os.RemoveAll(s.dir)
 	}
@@ -87,15 +114,25 @@ func (w budgetWriter) Write(p []byte) (int, error) {
 
 // Sort inexpensive indices instead of swapping full requests.
 func (s *sorter) orderBatch() []int {
-	s.order = slices.Grow(s.order[:0], len(s.batch))[:len(s.batch)]
-	for i := range s.order {
-		s.order[i] = i
-	}
-	slices.SortFunc(s.order, func(i, j int) int { return compare(&s.batch[i], &s.batch[j]) })
+	s.order = orderOf(s.batch, s.order)
 	return s.order
 }
 
+func orderOf(batch []logs.Request, order []int) []int {
+	order = slices.Grow(order[:0], len(batch))[:len(batch)]
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortFunc(order, func(i, j int) int { return compare(&batch[i], &batch[j]) })
+	return order
+}
+
+// spill starts writing the batch as a sorted run and returns at once. It
+// first waits for the previous write, so one write at most is in flight.
 func (s *sorter) spill() error {
+	if err := s.wait(); err != nil {
+		return err
+	}
 	if len(s.paths) >= s.limits.runs {
 		return errors.New("too many sort runs for one scan")
 	}
@@ -112,21 +149,29 @@ func (s *sorter) spill() error {
 		return err
 	}
 	s.paths = append(s.paths, file.Name())
-	out := bufio.NewWriterSize(budgetWriter{file, &s.limits.disk}, 128<<10)
-	enc := frameWriter{out: out}
-	for _, i := range s.orderBatch() {
-		if err = enc.write(&s.batch[i]); err != nil {
-			break
+	batch, order := s.batch, s.order
+	s.batch, s.order, s.spare, s.used = s.spare[:0], nil, nil, 0
+	s.pending = make(chan spilled, 1)
+	// The write draws on a copy of the storage allowance, and wait charges
+	// what it used. Nothing else writes while it is in flight.
+	go func(done chan<- spilled, allowed int64) {
+		left := allowed
+		out := bufio.NewWriterSize(budgetWriter{file, &left}, 128<<10)
+		enc := frameWriter{out: out}
+		var err error
+		for _, i := range orderOf(batch, order) {
+			if err = enc.write(&batch[i]); err != nil {
+				break
+			}
 		}
-	}
-	if err == nil {
-		err = out.Flush()
-	}
-	closeErr := file.Close()
-	clear(s.batch)
-	s.batch = s.batch[:0]
-	s.used = 0
-	return errors.Join(err, closeErr)
+		if err == nil {
+			err = out.Flush()
+		}
+		err = errors.Join(err, file.Close())
+		clear(batch)
+		done <- spilled{batch[:0], err, allowed - left}
+	}(s.pending, s.limits.disk)
+	return nil
 }
 
 type run struct {
@@ -173,12 +218,26 @@ func (s *sorter) sorted(ctx context.Context, emit func(logs.Request) error) erro
 			return err
 		}
 	}
-	s.batch, s.order = nil, nil
+	if err := s.wait(); err != nil {
+		return err
+	}
+	s.batch, s.order, s.spare = nil, nil, nil
 	// Compact contiguous runs in bounded fan-in passes. Count source and
 	// destination files against the same live disk allowance until close.
 	for len(s.paths) > s.limits.fanIn {
 		if s.limits.fanIn < 2 {
 			return errors.New("invalid merge fan-in")
+		}
+		// Merging k runs into one removes k-1. When one merge is enough,
+		// merge only the first runs it needs, so the least data is
+		// rewritten. Contiguous runs keep ties in input order.
+		if excess := len(s.paths) - s.limits.fanIn; excess < s.limits.fanIn {
+			path, err := s.compact(ctx, s.paths[:excess+1])
+			if err != nil {
+				return err
+			}
+			s.paths = append([]string{path}, s.paths[excess+1:]...)
+			continue
 		}
 		var next []string
 		for len(s.paths) > 0 {

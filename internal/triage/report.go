@@ -215,13 +215,15 @@ type Analyzer struct {
 	// HTTP.sys and IIS visits of one client. Bounded.
 	finished map[string][]Incident
 	labels   map[string]bool
-	pathInfo map[string]pathInfo
-	options  Options
-	baseline *Baseline
-	rotation collector
-	report   Report
-	items    queue
-	visit    *activity
+	pathInfo map[string]*pathInfo
+	// agentTasks keeps the task markers of recent client labels. Bounded.
+	agentTasks map[string][]string
+	options    Options
+	baseline   *Baseline
+	rotation   collector
+	report     Report
+	items      queue
+	visit      *activity
 }
 
 func New(b *Baseline, o Options) *Analyzer {

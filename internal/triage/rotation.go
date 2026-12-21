@@ -409,20 +409,48 @@ func (g *group) reservePeers() int {
 func taskIDs(r *logs.Request) []string {
 	var found []string
 	for _, text := range []string{r.URI(), r.Agent, r.User} {
-		if strings.Contains(text, "%") {
-			text = safe.Decode(text, false)
-		}
-		if !couldBeTask(text) {
-			continue
-		}
-		for _, m := range intent.FindAllStringSubmatch(text, 4) {
-			value := strings.ToLower(m[1])
-			if !slices.Contains(found, value) {
-				found = append(found, value)
-			}
+		found = textTasks(found, text)
+	}
+	return found
+}
+
+// textTasks adds the task-like markers of one text that found lacks.
+func textTasks(found []string, text string) []string {
+	if strings.Contains(text, "%") {
+		text = safe.Decode(text, false)
+	}
+	if !couldBeTask(text) {
+		return found
+	}
+	for _, m := range intent.FindAllStringSubmatch(text, 4) {
+		value := strings.ToLower(m[1])
+		if !slices.Contains(found, value) {
+			found = append(found, value)
 		}
 	}
 	return found
+}
+
+// taskIDs finds the markers of a request as the package function does, and
+// reads each distinct client label once.
+func (a *Analyzer) taskIDs(r *logs.Request) []string {
+	found := textTasks(nil, r.URI())
+	agent, ok := a.agentTasks[r.Agent]
+	if !ok {
+		agent = textTasks(nil, r.Agent)
+		if len(r.Agent) <= 512 {
+			if a.agentTasks == nil || len(a.agentTasks) >= 4096 {
+				a.agentTasks = make(map[string][]string)
+			}
+			a.agentTasks[strings.Clone(r.Agent)] = agent
+		}
+	}
+	for _, t := range agent {
+		if !slices.Contains(found, t) {
+			found = append(found, t)
+		}
+	}
+	return textTasks(found, r.User)
 }
 
 func numericPath(path string) (string, uint64, bool) {

@@ -75,7 +75,7 @@ func Inspect(ctx context.Context, src Input, stdin io.Reader) (Sample, error) {
 				return limit
 			}
 			return nil
-		})
+		}, nil)
 	}
 	var walk func(u unit, o *opened) error
 	walk = func(u unit, o *opened) error {

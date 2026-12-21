@@ -287,7 +287,7 @@ func analyze(ctx context.Context, files []logs.Input, stdin io.Reader, progress 
 		firstFlag = len(out.Flagged)
 		return nil
 	}
-	err = s.sorted(ctx, func(r logs.Request) error {
+	err = relay(ctx, s.sorted, func(r logs.Request) error {
 		if joins.skip[r.InputOrder] {
 			return nil
 		}
