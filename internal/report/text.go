@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lucidbit/argus-scan/internal/detect"
+	"github.com/lucidbit/argus-scan/internal/logs"
 	"github.com/lucidbit/argus-scan/internal/safe"
 	"github.com/lucidbit/argus-scan/internal/scan"
 )
@@ -98,6 +99,28 @@ func narrativeOrder(a, b *detect.Visit) int {
 	return a.First.Compare(b.First)
 }
 
+func (p *printer) inputWarnings(s *logs.Stats) {
+	if len(s.Unread) > 0 {
+		var names []string
+		for _, path := range s.Unread {
+			names = append(names, filepath.Join(filepath.Base(filepath.Dir(path)), filepath.Base(path)))
+		}
+		p.add("")
+		p.paragraph("Skipped "+plural(len(names), "file")+" without supported records: "+some(names, 4)+".", "")
+	}
+	if len(s.Errors) > 0 {
+		p.add("", "  Could not read:")
+		var paths []string
+		for path := range s.Errors {
+			paths = append(paths, path)
+		}
+		slices.Sort(paths)
+		for _, path := range paths {
+			p.add("    " + path + ": " + s.Errors[path])
+		}
+	}
+}
+
 func Findings(w io.Writer, r *scan.Result, color, details bool) error {
 	p := printer{color: color}
 	p.add("")
@@ -121,7 +144,9 @@ func Findings(w io.Writer, r *scan.Result, color, details bool) error {
 		shown = append(shown, v)
 	}
 	if s.Requests == 0 {
-		p.row("Found", "no supported records. Try Common, Combined, IIS W3C, JSON or AWS ALB logs with client addresses.")
+		if r.Hunt == nil {
+			p.row("Found", "no supported records. Try Common, Combined, IIS W3C, JSON or AWS ALB logs with client addresses.")
+		}
 	} else if r.ExperimentalAI {
 		p.heading("Experimental AI assessment")
 		p.paragraph("Attack attribution and confidence are estimates. Shared addresses and ordinary scripts can produce similar patterns.", dim)
@@ -188,25 +213,7 @@ func Findings(w io.Writer, r *scan.Result, color, details bool) error {
 			p.clues(v.Hints, "      ")
 		}
 	}
-	if len(s.Unread) > 0 {
-		var names []string
-		for _, path := range s.Unread {
-			names = append(names, filepath.Join(filepath.Base(filepath.Dir(path)), filepath.Base(path)))
-		}
-		p.add("")
-		p.paragraph("Skipped "+plural(len(names), "file")+" without supported records: "+some(names, 4)+".", "")
-	}
-	if len(s.Errors) > 0 {
-		p.add("", "  Could not read:")
-		var paths []string
-		for path := range s.Errors {
-			paths = append(paths, path)
-		}
-		slices.Sort(paths)
-		for _, path := range paths {
-			p.add("    " + path + ": " + s.Errors[path])
-		}
-	}
+	p.inputWarnings(&s)
 	if len(shown) > 0 && details {
 		p.add("", p.style(strings.Repeat("-", width), dim))
 		p.paragraph(guide+exposureNote, dim)

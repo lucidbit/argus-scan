@@ -88,3 +88,9 @@ jobs:
           cd dist
           sha256sum -c SHA256SUMS
           for package in *.zip; do unzip -t "$package"; done
+          unzip -q argus-linux-amd64-*.zip -d offline
+          cd offline
+          test -s docs/rules.md
+          sample=docs/design/rule-packs/example
+          ./argus rules check "$sample/rules"
+          ./argus rules diff "$sample/rules/export-all.json" "$sample/variants/origin-required/export-all.json" --logs "$sample/logs" | grep -q '2 match → unknown'

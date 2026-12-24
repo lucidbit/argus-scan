@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Argus · Investigate report exports · Offline design preview</title>
+<style>
+:root{--ink:#10283c;--teal:#006861;--line:#d1dee5;--sub:#4c6274;--light:#f0f5f8;--aqua:#e1f6f0;--amber:#7f4700}
+*{box-sizing:border-box}
+html{scroll-padding-top:1rem}
+body{margin:0;background:#f2f6f8;color:var(--ink);font:16px/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
+header{background:#10283c;color:#fff}
+.wrap{width:min(1120px,92%);margin-inline:auto}
+.row,nav,.switch,.brand{display:flex;align-items:center;flex-wrap:wrap;gap:.55rem 1.15rem}
+.row{justify-content:space-between}
+header .row{padding:1rem 0}
+header a{color:#ddf6f5;font-size:.92rem}
+.brand{gap:.7rem}
+.brand strong{letter-spacing:.14em}
+.brand span{color:#c0d6e1;font-size:.9rem}
+.mark{display:grid;place-items:center;width:1.9rem;height:1.9rem;border:2px solid #72d8c9;border-radius:50% 14%;transform:rotate(45deg)}
+.mark:after{content:"";width:.68rem;height:.68rem;border:2px solid #72d8c9;border-radius:50%}
+h1,h2,h3,p,fieldset,ul,details{margin:0}
+h1,h2,h3{line-height:1.25;letter-spacing:-.025em;text-wrap:balance}
+h1{font-size:clamp(1.85rem,3.4vw,2.4rem)}
+h2{font-size:clamp(1.3rem,2.3vw,1.63rem)}
+h3{font-size:1.08rem}
+p+p{margin-top:.55rem}
+code,time,.count{font-variant-numeric:tabular-nums}
+code{font: .9em ui-monospace,"DejaVu Sans Mono",monospace}
+time{font-weight:680}
+a,summary{color:var(--teal);font-weight:650;cursor:pointer;text-decoration:underline;text-underline-offset:.21em}
+a:hover,summary:hover{text-decoration-thickness:2px}
+:focus-visible,input:focus-visible+label{outline:3px solid #bc5800;outline-offset:4px}
+fieldset{min-width:0;padding:0;border:0}
+input,.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+label{display:block;cursor:pointer}
+.note,.muted,footer,dt{color:var(--sub);font-size:.93rem}
+.kicker{color:var(--teal);letter-spacing:.09em;text-transform:uppercase;font-size:.76rem;font-weight:760}
+.pill{display:inline-block;font-weight:650;font-size:.84rem;padding:.12rem .54rem;border-radius:.3rem;background:#e7eff9;color:#274b73}
+.gap{background:#ffedc7;color:var(--amber)}
+.good{background:#daf3ec;color:#095e52}
+.switch{display:inline-flex;gap:.15rem;padding:.22rem;border:1px solid #beced8;border-radius:.65rem;background:#fff}
+.switch label{padding:.48rem .84rem;line-height:1.35;font-size:.93rem;font-weight:620;border-radius:.42rem}
+.switch label:hover{background:var(--light)}
+.switch input:checked+label{background:var(--ink);color:white}
+.toolbar{padding:1.25rem 0;border-bottom:1px solid var(--line)}
+.toolbar>div:first-child{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem 1rem}
+.toolbar .note{font-size:.88rem}
+.toolbar a{font-size:.94rem}
+.intro{padding:1.55rem 0 1.2rem}
+.intro h1{margin:.14rem 0 .38rem}
+.intro .row{align-items:baseline}
+.intro p{font-size:1.01rem}
+.intro .muted{font-size:.96rem}
+.panel{border:1px solid var(--line);border-radius:14px;background:white}
+.work{display:grid;grid-template-columns:minmax(275px, .85fr) minmax(0,1.85fr);align-items:stretch;box-shadow:0 4px 14px #10283c06}
+.picker{padding:1.25rem 1rem;min-width:0;border-right:1px solid var(--line)}
+.picker .row{margin:0 .35rem 1rem;align-items:baseline}
+.picker label{padding:.92rem;border-radius:.6rem;border:1px solid var(--line)}
+.picker label+input+label{margin-top:.63rem}
+.picker label:hover{border-color:var(--teal)}
+.picker input:checked+label{border-color:var(--teal);background:#f0fbf8;box-shadow:inset 3px 0 var(--teal)}
+.picker label>span{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:.25rem}
+.picker label>span+span{margin-top:.34rem}
+.picker .note{margin:1rem .3rem .12rem;font-size:.88rem}
+.ticket{padding:1.35rem 1.6rem;min-width:0}
+.ticket .kicker{text-transform:none;letter-spacing:.025em;font-size:.9rem}
+.ticket h2{margin:.35rem 0 .55rem}
+.ticket h3{margin:1.2rem 0 .55rem}
+.fact{display:grid;grid-template-columns:minmax(7rem,.78fr) 1fr 1.35fr;align-items:center;gap:.35rem;font-size:.95rem;background:var(--light);border-radius:.45rem;margin-top:.4rem;padding:.61rem .75rem}
+.fact code{font-size:.85rem}
+.follow{padding:.8rem 1rem;margin-top:1rem;background:#ecf8f5;border-left:3px solid var(--teal);border-radius:0 .55rem .55rem 0}
+.follow p{margin:.22rem 0 0}
+.ticket details,.sources details{border-top:1px solid var(--line);margin-top:.98rem;padding-top:.8rem}
+details[open] summary{margin-bottom:.65rem}
+summary{line-height:1.5}
+.command{display:block;user-select:all;white-space:pre-wrap;overflow-wrap:anywhere;background:#11293c;color:white;border-radius:.45rem;padding:.72rem .84rem;font-size:.82rem;margin:.65rem 0}
+.detail{font-size:.94rem;margin:.46rem 0}
+.coverage,.sources,.variants{padding:1.25rem 1.45rem;margin-top:1rem}
+.coverage h2,.sources h2{font-size:1.18rem}
+.coverage h2 .pill{margin-left:.36rem;vertical-align:middle;letter-spacing:0}
+.coverage p{margin-top:.5rem}
+.coverage .muted{margin-top:.7rem}
+.coverage a{font-size:.92rem}
+.rules{display:grid;grid-template-columns:1fr 1fr;gap:.8rem;margin:1rem 0 .7rem}
+.rules>div{background:var(--light);padding:.8rem .95rem;border-radius:.6rem}
+.rules p{margin:.2rem 0 0}
+.links{display:flex;flex-wrap:wrap;gap:.3rem 1.25rem}
+#compare{margin-top:2.25rem;border-top:1px solid var(--line);padding-top:1.75rem}
+#compare h2{margin:.32rem 0}
+.variants .switch{background:var(--light)}
+.variants .switch label:hover{background:#dbe8ef}
+.variant{margin-top:1.2rem}
+.results{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:.6rem;margin:1.1rem 0}
+.results div{padding:.75rem .9rem;color:var(--sub);font-size:.9rem}
+.results div+div{border-left:1px solid var(--line)}
+.results strong{display:block;font-size:1.55rem;line-height:1.3;color:var(--ink)}
+.variant .decision{border-left:3px solid #cc8000;padding-left:1rem;margin-bottom:1rem}
+.variant .decision.chosen{border-color:var(--teal)}
+.case{display:grid;grid-template-columns:5.8rem 1fr 6rem;align-items:baseline;gap:.5rem 1rem;font-size:.94rem;padding:.6rem 0;border-top:1px solid var(--line)}
+.case .pill{justify-self:end}
+.variants details{margin-top:.8rem}
+footer{padding:1.6rem 0 2.5rem}
+.fallback{display:none}
+.empty{padding:1.35rem 1.5rem}
+.empty h2{margin-bottom:.55rem}
+.empty p{max-width:80ch}
+.empty .note{margin-top:1rem}
+.empty .follow{max-width:80ch}
+.limited .follow{background:#fff5dc;border-color:#ac6500}
+body:has(#limited:checked) .with-hits,body:has(#checked:checked) .with-hits,
+body:has(#limited:not(:checked)) .limited,body:has(#checked:not(:checked)) .checked,
+body:has(#both:not(:checked)) .both,body:has(#edge:not(:checked)) .edge,
+.work:has(#one:not(:checked)) .one,.work:has(#two:not(:checked)) .two,.work:has(#three:not(:checked)) .three,
+.variants:has(#broad:not(:checked)) .broad,.variants:has(#exact:not(:checked)) .exact,.variants:has(#strict:not(:checked)) .strict{display:none}
+@supports not selector(body:has(input)){
+.toolbar>div,.picker,.variants fieldset,.edge,.limited,.checked,.broad,.strict{display:none}
+.fallback{display:block}
+.work{display:block}
+.ticket+.ticket{border-top:1px solid var(--line)}
+}
+@media(max-width:850px){
+.work{grid-template-columns:1fr}
+.picker{border-right:0;border-bottom:1px solid var(--line);padding:1rem}
+.picker label{padding:.55rem .7rem}
+.picker label+input+label{margin-top:.4rem}
+.picker .row,.picker .note{margin:.05rem .15rem .56rem}
+.picker .note{margin:.55rem .15rem 0}
+.picker label{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.2rem .7rem}
+.picker label>span{gap:.6rem}
+.picker label>span+span{margin:0}
+.ticket{padding:1.15rem}
+}
+@media(max-width:620px){
+.wrap{width:93%}
+header .row{gap:.72rem}
+header nav{gap:1rem}
+header a,.brand span{font-size:.84rem}
+.toolbar{padding:.9rem 0}
+.toolbar>div:first-child{width:100%}
+.toolbar .switch{display:grid;grid-template-columns:1fr 1fr;width:100%;text-align:center}
+.empty{padding:1rem}
+.toolbar>div:first-child{gap:.4rem}
+.toolbar .note{display:none}
+.intro{padding:1rem 0}
+.intro p,.intro .muted{font-size:.93rem}
+.picker label{display:block}
+.picker label>span+span{margin-top:.2rem}
+.picker .row{margin-bottom:.55rem}
+.ticket,.coverage,.sources,.variants{padding:1rem}
+.rules{grid-template-columns:1fr}
+.fact{grid-template-columns:1fr 1fr}
+.fact code{grid-column:1/-1}
+.switch label{padding:.52rem .58rem;font-size:.89rem}
+.variants .switch{display:grid;grid-template-columns:1fr;width:100%;text-align:center}
+.results div{padding:.55rem .46rem;font-size:.85rem}
+.case{grid-template-columns:1fr auto;gap:.1rem}
+.case span:nth-child(2){grid-column:1/-1;grid-row:2}
+.case .pill{grid-row:1;grid-column:2}
+}
+@media(forced-colors:active){input:checked+label{outline:2px solid SelectedItem}}
+@media print{body{background:white}header,.toolbar,footer,.picker,#compare{display:none}.work{display:block}.work .ticket{display:block!important;break-inside:avoid}.ticket+.ticket{border-top:1px solid var(--line)}.intro:before{content:"Argus · Synthetic example · Design preview";color:var(--sub)}.panel{box-shadow:none}.picker label,.ticket,.rules,.results{break-inside:avoid}}
+</style>
+</head>
+<body id="top">
+<header>
+  <div class="wrap row">
+    <div class="brand"><i class="mark" aria-hidden="true"></i><strong>ARGUS</strong><span>Design preview · Synthetic data</span></div>
+    <nav aria-label="Jump to"><a href="#review">Requests</a><a href="#coverage">Coverage</a><a href="#compare">Compare rules</a></nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="toolbar row">
+    <div>
+      <strong id="switch-label">Try a report</strong>
+      <fieldset class="switch" aria-labelledby="switch-label">
+        <input type="radio" name="logs" id="both" checked><label for="both">Edge + origin</label>
+        <input type="radio" name="logs" id="edge"><label for="edge">Edge only</label>
+        <input type="radio" name="logs" id="limited"><label for="limited">Missing fields</label>
+        <input type="radio" name="logs" id="checked"><label for="checked">No match</label>
+      </fieldset>
+    </div>
+    <span class="note fallback">Static view · Edge + origin · All three requests</span>
+    <a class="limited" href="example/limited.ndjson" download="matches.jsonl">Save summary (.jsonl)</a>
+    <a class="checked" href="example/checked.ndjson" download="matches.jsonl">Save summary (.jsonl)</a>
+    <a href="example/matches.ndjson" class="both" download="matches.jsonl">Save 3 requests (.jsonl)</a>
+    <a href="example/edge-only.ndjson" class="edge" download="matches.jsonl">Save 3 requests (.jsonl)</a>
+  </div>
+  <section class="intro" id="review" aria-live="polite">
+    <div class="kicker">Hunt leads · 3 June 2026 · UTC</div>
+    <div class="row">
+      <h1 class="with-hits">3 export requests to review</h1>
+      <h1 class="limited">Neither team rule could be checked</h1>
+      <h1 class="checked">No rules matched this request</h1>
+      <span class="muted">0 visits flagged · 0 rotation groups</span>
+    </div>
+    <p><strong>reports.example.test</strong> &nbsp; <code>GET /internal/export</code></p>
+    <p class="muted limited">1 request · 2 inconclusive checks · <a href="#coverage">Partial coverage</a></p>
+    <p class="muted checked">1 request · 2 team rules checked · <a href="#coverage">Coverage for this request</a></p>
+    <p class="muted with-hits">2 clients · <span class="both">4</span><span class="edge">3</span> rule hits · 2 unsigned team rules · <a href="#coverage">Partial coverage</a></p>
+  </section>
+  <div class="panel empty limited">
+    <h2>Find the query and the origin response</h2>
+    <p>The edge logged the export path at 09:19:06 UTC. It omitted the query, so we cannot tell whether all rows were requested. An edge 200 does not tell us what the application returned.</p>
+    <div class="follow"><strong>Next step</strong><p>Check an authorized source that records the parameter and the application response. If those records are unavailable, leave the result unresolved.</p></div>
+    <p class="note"><a href="example/coverage/limited.ndjson">limited.ndjson · line 1</a> · 0 matched records · Summary only</p>
+  </div>
+  <div class="panel empty checked">
+    <h2>Both checks had enough evidence</h2>
+    <p>The recorded parameter differed from the all-rows value. The origin logged 11,110 bytes, below the 1 MiB threshold. Neither team rule needs follow-up for this request.</p>
+    <div class="follow"><strong>Scope of this result</strong><p>Only one request at 09:19:06 UTC was supplied. Check that the time range covers the incident before closing the case.</p></div>
+    <p class="note"><a href="example/coverage/checked.ndjson">checked.ndjson · line 1</a> · 0 matched records · Summary only</p>
+  </div>
+  <div class="panel work with-hits">
+    <section class="picker">
+      <div class="row"><h3 id="choose">Select a request</h3><span class="muted">UTC</span></div>
+      <fieldset aria-labelledby="choose">
+        <input type="radio" name="request" id="one" checked>
+        <label for="one">
+          <span><time>09:14:02</time><span class="both pill good">Origin 200</span><span class="edge pill gap">Edge 200 only</span></span>
+          <span class="muted"><code>192.0.2.21</code><span class="both">2 rules</span><span class="edge">1 rule</span></span>
+        </label>
+        <input type="radio" name="request" id="two">
+        <label for="two">
+          <span><time>09:15:18</time><span class="pill gap">Edge 200 only</span></span>
+          <span class="muted"><code>192.0.2.21</code><span>1 rule</span></span>
+        </label>
+        <input type="radio" name="request" id="three">
+        <label for="three">
+          <span><time>09:16:43</time><span class="pill">Edge blocked</span></span>
+          <span class="muted"><code>192.0.2.48</code><span>1 rule</span></span>
+        </label>
+      </fieldset>
+      <p class="note"><strong>3 requests matched only team rules.</strong> The extra checks never affect AI-agent attribution.</p>
+    </section>
+    <div aria-live="polite">
+      <article class="ticket one" aria-label="Request at 09:14:02 UTC">
+        <div class="row muted" style="margin-bottom:.75rem"><time datetime="2026-06-03T09:14:02Z">09:14:02 UTC</time><code>192.0.2.21</code></div>
+        <div class="both">
+          <div class="kicker">Origin 200 · 1.5 MiB</div>
+          <h2>Check who requested this export</h2>
+          <p>The request asked for all rows. The origin logged a large response. A scheduled report could explain it. These logs cannot tell us what the response contained.</p>
+          <div class="follow"><strong>Next step</strong><p>Look up the actor, job ID and row count in the export audit log at 09:14:02 UTC.</p></div>
+          <h3>One request · two linked records</h3>
+          <div class="fact"><strong>Origin 200</strong><span>1,572,864 bytes</span><code>origin.ndjson · line 1</code></div>
+        </div>
+        <div class="edge">
+          <div class="kicker">Edge 200 · Origin unknown</div>
+          <h2>Find the origin response</h2>
+          <p>The request asked for all rows. The edge allowed it, but a cache could have answered. We cannot verify the origin status or size.</p>
+          <div class="follow"><strong>Next step</strong><p>Use the request ID from line 1 in the edge log to check the origin or cache logs at 09:14:02 UTC.</p></div>
+          <h3>One edge record</h3>
+        </div>
+        <div class="fact"><strong>Edge 200</strong><span>1,490,080 bytes</span><code>edge.ndjson · line 1</code></div>
+        <details>
+          <summary>Why this matched</summary>
+          <p class="detail"><strong>All rows requested from report export</strong> matched the host, method, exact path and the <code>all</code> parameter. Query values stay hidden.</p>
+          <p class="both detail"><strong>Large 2xx response from the export endpoint</strong> also matched. The origin recorded a final 2xx and at least 1 MiB. The two source lines agree on the request. Their sizes stay separate.</p>
+          <p class="edge detail"><strong>Large 2xx response from the export endpoint</strong> is inconclusive. Only the edge recorded a response.</p>
+          <p class="note">Acme Security · SEC-118 · <a href="#sources">Inspect team rules</a></p>
+        </details>
+        <details>
+          <summary>Verify the original <span class="both">lines</span><span class="edge">line</span></summary>
+          <p class="note">Run from the design folder with Argus installed. Each command checks the full sample file before displaying a masked line.</p>
+          <div class="both"><code class="command">argus show 66fd579e20a67d9fecae6d3a6ac6f447242892260832f0f0bc5ba025c6d50db5:1 example/logs/origin.ndjson</code></div>
+          <code class="command">argus show 4a06c39ef3c1ebcf022f42cbaa5901f6f6eab332ad4f724cbc3f646aecd6b20b:1 example/logs/edge.ndjson</code>
+        </details>
+      </article>
+      <article class="ticket two" aria-label="Request at 09:15:18 UTC">
+        <div class="row muted" style="margin-bottom:.75rem"><time datetime="2026-06-03T09:15:18Z">09:15:18 UTC</time><code>192.0.2.21</code></div>
+        <div>
+          <div class="kicker">Edge 200 · Origin unknown</div>
+          <h2>Find the origin response</h2>
+          <p>The request asked for all rows. The edge allowed it, but a cache could have answered. We cannot verify the origin status or size.</p>
+          <div class="follow"><strong>Next step</strong><p>Use the request ID from line 2 in the edge log to check the origin or cache logs at 09:15:18 UTC.</p></div>
+          <h3>One edge record</h3>
+        </div>
+        <div class="fact"><strong>Edge 200</strong><span>12,160 bytes</span><code>edge.ndjson · line 2</code></div>
+        <details>
+          <summary>Why this matched</summary>
+          <p class="detail"><strong>All rows requested from report export</strong> matched the host, method, exact path and the <code>all</code> parameter. Query values stay hidden.</p>
+
+          <p class="detail"><strong>Large 2xx response from the export endpoint</strong> is inconclusive. Only the edge recorded a response.</p>
+          <p class="note">Acme Security · SEC-118 · <a href="#sources">Inspect team rules</a></p>
+        </details>
+        <details>
+          <summary>Verify the original line</summary>
+          <p class="note">Run from the design folder with Argus installed. Each command checks the full sample file before displaying a masked line.</p>
+
+          <code class="command">argus show 4a06c39ef3c1ebcf022f42cbaa5901f6f6eab332ad4f724cbc3f646aecd6b20b:2 example/logs/edge.ndjson</code>
+        </details>
+      </article>
+      <article class="ticket three" aria-label="Request at 09:16:43 UTC">
+        <div class="row muted" style="margin-bottom:.75rem"><time datetime="2026-06-03T09:16:43Z">09:16:43 UTC</time><code>192.0.2.48</code></div>
+        <div>
+          <div class="kicker">Edge 403 · Block recorded</div>
+          <h2>Check for allowed retries</h2>
+          <p>The request asked for all rows. The edge explicitly logged a block. A 403 on its own would leave the policy decision uncertain. There is no recorded origin response.</p>
+          <div class="follow"><strong>Next step</strong><p>Check the edge policy decision and look for later requests from this client that were allowed.</p></div>
+          <h3>One edge record</h3>
+        </div>
+        <div class="fact"><strong>Edge 403</strong><span>320 bytes</span><code>edge.ndjson · line 3</code></div>
+        <details>
+          <summary>Why this matched</summary>
+          <p class="detail"><strong>All rows requested from report export</strong> matched the host, method, exact path and the <code>all</code> parameter. Query values stay hidden.</p>
+
+          <p class="detail"><strong>Large 2xx response from the export endpoint</strong> is inconclusive. Only the edge recorded a response.</p>
+          <p class="note">Acme Security · SEC-118 · <a href="#sources">Inspect team rules</a></p>
+        </details>
+        <details>
+          <summary>Verify the original line</summary>
+          <p class="note">Run from the design folder with Argus installed. Each command checks the full sample file before displaying a masked line.</p>
+
+          <code class="command">argus show 4a06c39ef3c1ebcf022f42cbaa5901f6f6eab332ad4f724cbc3f646aecd6b20b:3 example/logs/edge.ndjson</code>
+        </details>
+      </article>
+    </div>
+  </div>
+  <section class="panel coverage" id="coverage">
+    <div class="with-hits">
+    <div class="row">
+      <h2>What could be checked <span class="pill gap">Partial coverage</span></h2>
+      <span class="muted both">5 lines · 1 linked pair · 4 requests · 0 skipped</span>
+      <span class="muted edge">3 lines · 3 requests · 0 skipped</span>
+    </div>
+    <p>All <span class="both">five</span><span class="edge">three</span> records lack a User-Agent. Client software checks are limited. The export request rules can still use the method, path and query.</p>
+    <p class="edge"><strong>No origin records.</strong> The large-response rule had no usable evidence. Add the origin logs with request IDs to check which requests reached the application.</p>
+    <div class="rules">
+      <div><strong>All rows requested</strong><p>3 matches<span class="both"> · 1 ruled out</span></p></div>
+      <div><strong>Large response at origin</strong><p class="both">1 match · 1 ruled out · 2 unknown</p><p class="edge">0 matches · 3 unknown</p></div>
+    </div>
+    </div>
+    <div class="limited">
+      <h2>What could be checked <span class="pill gap">Partial coverage</span></h2>
+      <p>1 line read · 0 skipped · The input was readable but neither rule had enough evidence.</p>
+      <div class="rules">
+        <div><strong>All rows requested</strong><p>Unknown · Query unavailable</p></div>
+        <div><strong>Large response at origin</strong><p>Unknown · Missing origin status and size</p></div>
+      </div>
+    </div>
+    <div class="checked">
+      <h2>What could be checked <span class="pill good">Adequate for this input</span></h2>
+      <p>1 line read · 0 skipped · Both rules evaluated with the required fields.</p>
+      <div class="rules">
+        <div><strong>All rows requested</strong><p>No match · Different parameter value</p></div>
+        <div><strong>Large response at origin</strong><p>No match · Below size threshold</p></div>
+      </div>
+    </div>
+    <p class="muted">“No match” means the available facts ruled it out. “Unknown” means the facts were insufficient.</p>
+  </section>
+  <section class="panel sources" id="sources">
+    <h2>Rules and source files</h2>
+    <p class="muted">Core profile + 2 local rules · Acme Security · SEC-118 · Unsigned</p>
+    <details>
+      <summary>Inspect rules, example inputs and verification details</summary>
+      <p class="links"><a href="example/rules/export-all.json">All rows · 7 examples</a><a href="example/rules/export-large.json">Large response · 5 examples</a></p>
+      <p class="links with-hits"><a href="example/logs/edge.ndjson">Edge log · 3 lines</a><a class="both" href="example/logs/origin.ndjson">Origin log · 2 lines</a></p>
+      <p class="limited"><a href="example/coverage/limited.ndjson">Edge log · 1 line</a></p>
+      <p class="checked"><a href="example/coverage/checked.ndjson">Origin log · 1 line</a></p>
+      <p>Rule set SHA-256<br><code>fb8ef55822458756f550197976bcb5f1210277e52f5f21b98336d6e47aebc6f7</code></p>
+      <p class="note">The proposed command for this report would be</p>
+      <code class="command limited">argus example/coverage/limited.ndjson --rules example/rules --matches -o review-limited</code>
+      <code class="command checked">argus example/coverage/checked.ndjson --rules example/rules --matches -o review-checked</code>
+      <code class="command both">argus example/logs --rules example/rules --matches -o review</code>
+      <code class="command edge">argus example/logs/edge.ndjson --rules example/rules --matches -o review-edge</code>
+    </details>
+  </section>
+  <section id="compare">
+    <div class="kicker">Rule authoring · Separate exercise</div>
+    <h2>What would a rule change do?</h2>
+    <p>Compare three versions of one rule on the same four requests from both logs. Only the all-rows rule changes. Your selected report stays unchanged.</p>
+    <div class="panel variants">
+      <fieldset class="switch">
+        <legend class="sr">Choose which requests should match</legend>
+        <input type="radio" name="variant" id="broad"><label for="broad">Any export</label>
+        <input type="radio" name="variant" id="exact" checked><label for="exact">All rows</label>
+        <input type="radio" name="variant" id="strict"><label for="strict">All rows + origin 2xx</label>
+      </fieldset>
+      <div aria-live="polite">
+        <div class="variant broad">
+          <div class="decision ">
+            <h3>Path alone includes a fourth request</h3>
+            <p>The last request uses the same route with a different parameter value. This rule would send it for review too. Use this scope when you intend to review every export.</p>
+          </div>
+          <div class="results">
+            <div><strong>4</strong>Matched</div>
+            <div><strong>0</strong>No match</div>
+            <div><strong>0</strong>Unknown</div>
+          </div>
+          <div>
+            <div class="case"><time>09:14:02</time><span>Route matched</span><span class="pill good">Match</span></div>
+            <div class="case"><time>09:15:18</time><span>Route matched</span><span class="pill good">Match</span></div>
+            <div class="case"><time>09:16:43</time><span>Route matched despite the block</span><span class="pill good">Match</span></div>
+            <div class="case"><time>09:19:06</time><span>Route matched with a different parameter value</span><span class="pill good">Match</span></div>
+          </div>
+          <details>
+            <summary>Inspect this alternative and its examples</summary>
+            <p><a href="example/variants/path-only/export-all.json">Any export · JSON rule with tests</a></p>
+            <p class="note">Proposed preview command from the design folder</p>
+            <code class="command">argus rules diff example/rules/export-all.json example/variants/path-only/export-all.json --logs example/logs</code>
+          </details>
+        </div>
+        <div class="variant exact">
+          <div class="decision chosen">
+            <h3>Keep the exact parameter check</h3>
+            <p>Three requests asked for all rows. Keep the large-response check in its own rule so a missing origin log cannot hide the request.</p>
+          </div>
+          <div class="results">
+            <div><strong>3</strong>Matched</div>
+            <div><strong>1</strong>No match</div>
+            <div><strong>0</strong>Unknown</div>
+          </div>
+          <div>
+            <div class="case"><time>09:14:02</time><span>Exact parameter and recorded origin status</span><span class="pill good">Match</span></div>
+            <div class="case"><time>09:15:18</time><span>Exact parameter, only an edge response was recorded</span><span class="pill good">Match</span></div>
+            <div class="case"><time>09:16:43</time><span>Exact parameter, explicit edge block</span><span class="pill good">Match</span></div>
+            <div class="case"><time>09:19:06</time><span>Different value on the same route</span><span class="pill">No match</span></div>
+          </div>
+          <details>
+            <summary>Inspect this rule and its examples</summary>
+            <p><a href="example/rules/export-all.json">All rows · JSON rule with tests</a></p>
+            <p class="note">Proposed preview command from the design folder</p>
+            <code class="command">argus rules check example/rules/export-all.json --logs example/logs</code>
+          </details>
+        </div>
+        <div class="variant strict">
+          <div class="decision ">
+            <h3>Two requests become inconclusive</h3>
+            <p>An origin 2xx is useful for prioritizing the first request. Requiring it would leave the other two out of the match list. Neither has a recorded origin status.</p>
+          </div>
+          <div class="results">
+            <div><strong>1</strong>Matched</div>
+            <div><strong>1</strong>No match</div>
+            <div><strong>2</strong>Unknown</div>
+          </div>
+          <div>
+            <div class="case"><time>09:14:02</time><span>Exact parameter and origin 200</span><span class="pill good">Match</span></div>
+            <div class="case"><time>09:15:18</time><span>Edge 200 alone cannot satisfy the origin check</span><span class="pill gap">Unknown</span></div>
+            <div class="case"><time>09:16:43</time><span>Block recorded, no origin status</span><span class="pill gap">Unknown</span></div>
+            <div class="case"><time>09:19:06</time><span>Different value rules out a match</span><span class="pill">No match</span></div>
+          </div>
+          <details>
+            <summary>Inspect this alternative and its examples</summary>
+            <p><a href="example/variants/origin-required/export-all.json">All rows + origin 2xx · JSON rule with tests</a></p>
+            <p class="note">Proposed preview command from the design folder</p>
+            <code class="command">argus rules diff example/rules/export-all.json example/variants/origin-required/export-all.json --logs example/logs</code>
+          </details>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer class="row wrap"><span>Offline design preview · All results are illustrative · Keep real reports private</span><a href="#top">Back to top</a></footer>
+</body>
+</html>

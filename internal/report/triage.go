@@ -14,7 +14,7 @@ import (
 	"github.com/lucidbit/argus-scan/internal/triage"
 )
 
-func Partial(r *scan.Result) bool { return coverage(r).Partial }
+func Partial(r *scan.Result) bool { return coverage(r).Partial || r.Hunt != nil && r.Hunt.RulesPartial }
 
 func (p *printer) coverage(r *scan.Result) {
 	var notes []string
@@ -124,6 +124,15 @@ func (p *printer) coverage(r *scan.Result) {
 	if len(r.Review.Limits) > 0 {
 		notes = append(notes, "limited checks include "+strings.Join(r.Review.Limits, ", "))
 	}
+	if r.Hunt != nil && r.Hunt.RulesPartial {
+		notes = append(notes, "See the request review for gaps in optional checks")
+	}
+	if len(notes) == 0 && r.Hunt != nil && r.Hunt.ReadPartial && s.MissingAgent > 0 {
+		notes = append(notes, "Some source records lack a User-Agent")
+	}
+	if len(notes) == 0 && r.Hunt != nil && s.Requests == 0 {
+		notes = append(notes, "No eligible requests")
+	}
 	if len(notes) == 0 && Partial(r) {
 		notes = append(notes, "check the dates and available fields")
 	}
@@ -138,7 +147,11 @@ func (p *printer) coverage(r *scan.Result) {
 	}
 	p.row("Checks", fmt.Sprintf("Request patterns and activity assessed. Origin status recorded for %d of %d observations.", s.OriginKnown, s.Observations))
 	if r.Stats.MissingAgent > 0 {
-		p.row("Clients", plural(r.Stats.MissingAgent, "request")+" without a client label. Client-family and header comparisons are limited.")
+		missing := plural(s.MissingAgent, "request")
+		if r.Hunt != nil && s.Requests != s.Observations {
+			missing = fmt.Sprintf("%d of %s", s.MissingAgent, plural(s.Observations, "source record"))
+		}
+		p.row("Clients", missing+" without a client label. Client-family and header comparisons are limited.")
 	}
 	if r.Stats.MissingStatus+r.Stats.MissingSize > 0 {
 		p.row("Outcomes", fmt.Sprintf("Missing status on %s observations and size on %s. Response and volume checks require these fields.", safe.Count(r.Stats.MissingStatus), safe.Count(r.Stats.MissingSize)))
@@ -217,6 +230,9 @@ func observation(e triage.Record) string {
 
 func (p *printer) triage(r *scan.Result, details bool) {
 	p.coverage(r)
+	if r.Hunt != nil {
+		defer p.hunt(r, details)
+	}
 	for _, match := range r.Correlation.Examples {
 		if !match.Joined || details {
 			p.row("Join", match.Reason)
@@ -234,6 +250,9 @@ func (p *printer) triage(r *scan.Result, details bool) {
 		top = 10
 	}
 	if review.Total == 0 && len(review.Rotations) == 0 {
+		if r.Hunt != nil {
+			return
+		}
 		p.row("Review", "No rule matched the parsed requests. Check coverage before closing the investigation.")
 		return
 	}
@@ -344,34 +363,56 @@ func Share(w io.Writer, r *scan.Result, machine bool) error {
 	review := r.Review
 	s, p := review.Severities, review.Priorities
 	if machine {
-		return json.NewEncoder(w).Encode(map[string]any{
+		obj := map[string]any{
 			"type": "summary", "tool": "argus", "version": Version,
 			"partial": Partial(r), "requests": r.Stats.Requests, "skipped": r.Stats.Skipped,
 			"file_errors": len(r.Stats.Errors), "visits": r.Visits,
 			"priority_visits": review.Total, "priorities": p, "severities": s, "rotation_groups": review.RotationTotal,
 			"omitted": review.Omitted, "rotation_omitted": review.RotationOmitted,
-		})
+		}
+		if r.Hunt != nil {
+			obj["request_counts"] = r.Hunt.Counts
+			obj["rules_partial"] = r.Hunt.RulesPartial
+			if r.Hunt.Demo {
+				obj["synthetic"] = true
+			}
+		}
+		return json.NewEncoder(w).Encode(obj)
 	}
-	_, err := fmt.Fprintf(w, "Argus %s   Aggregate review\n"+
+	title := "Aggregate review"
+	if r.Hunt != nil && r.Hunt.Demo {
+		title += " · Synthetic demo"
+	}
+	_, err := fmt.Fprintf(w, "Argus %s   %s\n"+
 		"%s in %s   %s   %s   Partial coverage: %t\n"+
 		"%s to review   %s\n"+
 		"Outside retention limits   %s   %s\n"+
 		"Threat severity          Critical %d   High %d   Medium %d   Low %d\n"+
 		"Investigation priority                High %d   Medium %d   Low %d\n",
-		Version, plural(r.Stats.Requests, "request"), plural(r.Visits, "visit"), plural(r.Stats.Skipped, "skipped line"), plural(len(r.Stats.Errors), "file error"), Partial(r),
+		Version, title, plural(r.Stats.Requests, "request"), plural(r.Visits, "visit"), plural(r.Stats.Skipped, "skipped line"), plural(len(r.Stats.Errors), "file error"), Partial(r),
 		plural(review.Total, "visit"), plural(review.RotationTotal, "possible IP rotation group"),
 		plural(review.Omitted, "visit"), plural(review.RotationOmitted, "rotation group"),
 		s["critical"], s["high"], s["medium"], s["low"], p["high"], p["medium"], p["low"])
+	if err == nil && r.Hunt != nil {
+		return HuntSummary(w, r)
+	}
 	return err
 }
 
 func lineSummary(r *scan.Result) map[string]any {
-	return map[string]any{
+	obj := map[string]any{
 		"experimental_ai": r.ExperimentalAI, "read": coverage(r), "priority_visits": r.Review.Total,
 		"priorities": r.Review.Priorities, "severities": r.Review.Severities, "omitted": r.Review.Omitted,
 		"limited_checks": r.Review.Limits, "catch_all_responses": r.Review.CatchAll,
 		"rotation_groups": r.Review.RotationTotal, "rotation_omitted": r.Review.RotationOmitted,
 	}
+	if r.Hunt != nil {
+		h := r.Hunt.Result
+		h.Endpoints = nil
+		obj["hunt"] = h
+		obj["partial"] = h.Partial
+	}
+	return obj
 }
 
 func JSONLines(w io.Writer, r *scan.Result) error {

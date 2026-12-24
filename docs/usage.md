@@ -107,6 +107,13 @@ Every report records the SHA-256 of what it wrote. A report directory has `SHA25
 
 - Use `--jsonl` for a [ranked report](detection.md#json-contract). The first line is a summary. Reports retain up to 500 visits and 100 rotation groups by default.
 - Use `--events` for an [event stream](detection.md#event-stream) that bypasses those report limits. Import `incident` and `rotation` records. Check the final `summary` for counts and `read.partial`. A missing summary means the stream is incomplete.
+- Use `--matches` for [all matching requests](rules.md#export-and-verify). One request carries all its per-request hits, whether or not its visit was retained. Require the final summary.
+
+## Optional rule packs
+
+The [offline pilot](rules.md) adds grouped request leads, rule coverage and source references. Start with `argus demo --profile hunt -o tour`. Use `--rules DIR` for local drafts or `--pack FILE --trust team=KEY.pub` for an independently trusted team pack. No external files are required for `--profile hunt`. The existing `argus hunt` command remains a scan alias.
+
+The private report keeps `read.partial` for input and analysis coverage. With the request review enabled, top-level `partial` also includes `hunt.rules_partial`. A lead does not change native scoring. An explicit `--matches` export on its own leaves the core exit decision unchanged.
 
 ## Exit codes
 
@@ -116,9 +123,9 @@ Check coverage even when Argus finds suspicious activity. With `--strict`, parti
 | --- | --- |
 | `0` | No findings and adequate coverage, or a successful utility command such as `demo` or `selftest` |
 | `1` | Usage, input, processing, or output error |
-| `2` | Findings, including possible IP rotation, even with partial coverage by default |
+| `2` | Native findings, possible IP rotation or an opted-in rule lead, even with partial coverage by default |
 | `3` | Incomplete coverage under `--strict`, with or without findings |
-| `4` | Incomplete coverage without findings |
+| `4` | Incomplete coverage without findings or leads |
 | `130` | Interrupted |
 
 Diagnostics go to standard error. A failed write, including a closed output pipe, returns `1`. A report directory already written successfully remains available.

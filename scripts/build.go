@@ -121,8 +121,18 @@ func archive(path, binary, executable, sbom string) error {
 		{binary, executable, 0755}, {sbom, "sbom.cdx.json", 0644}, {"README.md", "README.md", 0644}, {"LICENSE", "LICENSE", 0644}, {"NOTICE", "NOTICE", 0644}, {"SECURITY.md", "SECURITY.md", 0644},
 		{"docs/header.png", "docs/header.png", 0644}, {"docs/argus-demo.svg", "docs/argus-demo.svg", 0644},
 		{"docs/usage.md", "docs/usage.md", 0644}, {"docs/detection.md", "docs/detection.md", 0644},
+		{"docs/rules.md", "docs/rules.md", 0644},
 		{"docs/indicators.md", "docs/indicators.md", 0644}, {artexEvidence, artexEvidence, 0644},
 		{exploitCatalog, exploitCatalog, 0644}, {"internal/exploits/kev.csv", "internal/exploits/kev.csv", 0644},
+	}
+	// Include only the synthetic files used by the offline walkthrough.
+	for _, example := range []string{
+		"logs/edge.ndjson", "logs/origin.ndjson",
+		"rules/export-all.json", "rules/export-large.json",
+		"variants/origin-required/export-all.json",
+	} {
+		name := "docs/design/rule-packs/example/" + example
+		files = append(files, archived{name, name, 0644})
 	}
 	for _, s := range signatures {
 		s = filepath.ToSlash(s)

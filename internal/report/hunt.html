@@ -1,0 +1,78 @@
+{{define "advice"}}
+{{range $hit := .}}{{with $hit.Rule}}
+<div class="advice">
+<div><strong>{{.Title}}</strong><small>{{.ID}} · r{{.Revision}}</small></div>
+<small>{{if eq .Content "web"}}Pilot check{{else}}Team guidance · {{.Author}}{{end}} · matched {{clients $hit.Fields}}</small>
+<p><strong>Next check</strong> &nbsp;{{.Next}}</p>
+<p><small>{{.Expected}} {{.Limit}}</small></p>
+</div>
+{{end}}{{end}}
+{{end -}}
+{{define "leads"}}
+{{$h := .Hunt}}{{$c := $h.Counts}}
+<section id="hunt" aria-label="Hunt leads">
+<div class="huntbar">
+<div><strong>Request review</strong> &nbsp; <small>{{$h.Profile}} profile</small>
+{{range $h.Content}}<span>{{sourceTitle .}}</span>{{end}}
+</div>
+<a href="#rules">Rule coverage ↓</a>
+</div>
+{{if $c.Leads}}
+<p><strong>{{$c.OptionalOnly}} matched only optional rules</strong> · {{$c.Overlap}} also matched core · {{plural $c.LeadHits "optional hit"}} · {{$c.NativeOnly}} core only</p>
+{{else if not $c.Requests}}<p>{{emptyReview $h}}</p>
+{{else if $h.Coverage}}<p>{{if $h.Partial}}No optional matches in the available data. Check the gaps below.{{else}}No optional matches in {{plural $c.Requests "request"}} checked.{{end}}</p>
+{{else}}<p>Core checks matched {{plural $c.Matching "request"}}.</p>{{end}}
+{{if $h.Partial}}<p class="gap">{{if $h.RulesPartial}}Optional checks have partial coverage. <a href="#rules">See what could not be checked</a>. {{end}}{{if .Read.MissingAgent}}{{.Read.MissingAgent}} of {{plural $c.Selected "source record"}} without a User-Agent.{{if $c.Joined}} {{plural $c.Joined "edge and origin pair"}} linked.{{end}} {{end}}{{if .Read.Partial}}<a href="#coverage">Review input coverage</a>.{{end}}</p>{{end}}
+{{range $i,$g := $h.Endpoints}}
+<article class="lead">
+<div class="route">
+<div><small>{{$g.Name}}</small><h3><span>{{$g.Method}}</span> <code>{{$g.Path}}</code></h3>{{with index $g.Examples 0}}{{if .Truncated}}<small>Shortened path · example {{.ID}}</small>{{end}}{{end}}</div>
+<div><strong>{{plural $g.Requests "request"}}</strong> · {{plural $g.Clients "client"}}<br>
+<small>{{range $key,$n := $g.Outcomes}}<span>{{$n}} {{kind $key}}</span>{{end}}</small></div>
+</div>
+{{range $j,$e := $g.Examples}}
+<details class="request" {{if and (eq $i 0) (eq $j 0)}}open{{end}}>
+<summary><time>{{clock $e.Timestamp}} UTC</time> <b class="state-{{$e.Review}}">{{kind $e.Review}}</b> <code>{{$e.Client}}</code> <small>{{plural (len $e.Hits) "hit"}}</small></summary>
+<div class="detail">
+{{with index $.Links $e.ID}}<p>Also cited by {{range .}}<a href="#{{.}}">{{.}}</a> {{end}}</p>{{end}}
+{{range $o := $e.Observations}}
+{{$file := index $.Read.Files (offset $o.Source)}}
+<div class="response"><strong>{{facts $o}}</strong><small>{{reviewSource $h $file.Path}} · line {{$o.Line}}</small></div>
+{{end}}
+{{if eq $e.Review "edge_only"}}<p class="gap">The edge may have served the response. Look for a matching origin log.</p>
+{{else if eq $e.Review "blocked"}}<p class="gap">The edge recorded a block. Check for allowed retries around this time.</p>
+{{else if eq $e.Review "catch_all"}}<p class="gap">This resembles the site's default response. Compare ordinary requests before interpreting the status.</p>
+{{else if eq $e.Review "conflict"}}<p class="gap">The observations disagree. Check both original records before drawing conclusions.</p>
+{{else if eq $e.Review "upstream_reported"}}<p class="gap">Only the edge reports an upstream status. Confirm the response in service logs.</p>{{end}}
+{{with checksFor $h $e.Hits}}
+{{range .Core}}<p>Core check · <code>{{.}}</code></p>{{end}}
+{{if gt (len .Rules) 3}}
+{{template "advice" (slice .Rules 0 3)}}
+{{with slice .Rules 3}}<details class="more"><summary>Show {{plural (len .) "more matching rule"}}</summary>{{template "advice" .}}</details>{{end}}
+{{else}}{{template "advice" .Rules}}{{end}}
+{{end}}
+<details class="verify"><summary>Verify the original {{if gt (len $e.Observations) 1}}records{{else}}record{{end}}</summary>
+{{range $o := $e.Observations}}{{$file := index $.Read.Files (offset $o.Source)}}
+<p>{{utc $o.At}} · source {{$o.Source}} · {{reviewSource $h $file.Path}} · line {{$o.Line}}</p>
+{{if and $file.SHA256 (ne $file.Path "<stdin>") (ne $file.Path "-")}}<code>argus show {{$file.SHA256}}:{{$o.Line}} FILE</code>
+<p><small>Replace FILE with the original local file. The line may contain private data.</small></p>
+{{else}}<small>Use the original input if saved. This report contains no raw line.</small>{{end}}
+{{end}}</details>
+</div></details>
+{{end}}
+{{if gt $g.Requests (len $g.Examples)}}<p><small>Showing {{len $g.Examples}} of {{$g.Requests}} requests, prioritizing different outcomes.</small></p>{{end}}
+</article>{{end}}
+{{if $c.Matching}}<div class="downloads">{{if $h.EndpointCount}}Showing {{len $h.Endpoints}} of {{$h.EndpointCount}} endpoints · <a href="leads.csv">All endpoints (CSV)</a> · {{end}}{{if $h.Stream}}<a href="matches.jsonl" download>All {{plural $c.Matching "matching request"}} (JSON Lines)</a>{{else}}Use <code>--matches</code> during a scan to export all matching requests.{{end}}</div>{{end}}
+<h2 id="rules">Rule coverage</h2>
+<p>{{plural $c.Requests "request"}} checked · {{plural $c.Joined "linked pair"}} · {{$c.Allowed}} allowlisted · {{$c.Excluded}} outside selection · <a href="rules.csv">Rules and counts (CSV)</a></p>
+{{range $h.Coverage}}
+<div class="rule">
+<div><strong>{{.ID}}</strong><span>{{.Matches}} matched · {{.Miss}} ruled out · {{.Unknown}} unknown</span></div>
+{{if .Unknown}}<p><small>{{if .Unavailable}}<b class="partial">All in scope unknown</b>{{end}}Missing or ambiguous · {{missing .}}. {{guidance .}}{{if .Limited}} {{.Limited}} reached evaluation limits.{{end}}</small></p>{{end}}
+</div>{{end}}
+<details><summary>Rule sources and verification</summary>
+<p>Optional rules identify requests for review. They have no effect on visit scoring, attack attribution or rotation groups.</p>
+{{range $h.Content}}<p><strong>{{sourceTitle .}}</strong><br>SHA-256 &nbsp;<code>{{.SHA256}}</code>{{if .Signer}}<br>Signer &nbsp;<code>{{.Signer}}</code>{{end}}</p>{{end}}
+</details>
+</section>
+{{end}}
