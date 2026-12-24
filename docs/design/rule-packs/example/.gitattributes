@@ -1,0 +1,3 @@
+# Byte digests in the design examples depend on LF endings.
+*.json text eol=lf
+*.ndjson text eol=lf

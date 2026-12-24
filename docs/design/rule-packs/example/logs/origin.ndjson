@@ -1,0 +1,2 @@
+{"time":"2026-06-03T09:14:02Z","ip":"192.0.2.21","host":"reports.example.test","method":"GET","path":"/internal/export","query":"format=csv&all=1","status":200,"bytes":1572864,"request_id":"r-91","observation_point":"origin"}
+{"time":"2026-06-03T09:19:06Z","ip":"192.0.2.63","host":"reports.example.test","method":"GET","path":"/internal/export","query":"all=10","status":200,"bytes":11110,"request_id":"r-94","observation_point":"origin"}

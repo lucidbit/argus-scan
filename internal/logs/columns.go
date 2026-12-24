@@ -129,13 +129,17 @@ func (p *Parser) columnRow(line string) (Request, bool) {
 		if status == "000" {
 			status = ""
 		}
-		r, ok := fromFields(fields{
+		f := fields{
 			"date": m["date"], "time": m["time"], "c-ip": m["c-ip"],
-			"method": m["cs-method"], "path": m["cs-uri-stem"], "query": m["cs-uri-query"],
+			"method": m["cs-method"], "path": m["cs-uri-stem"],
 			"host": m.get("x-host-header", "cs(host)"), "status": status, "bytes": m["sc-bytes"],
 			"user_agent": safe.Decode(m["cs(user-agent)"], false), "referer": safe.Decode(m["cs(referer)"], false),
 			"request_time": m["time-taken"], "x-forwarded-for": m["x-forwarded-for"],
-		})
+		}
+		if q, present := m["cs-uri-query"]; present {
+			f["query"] = q
+		}
+		r, ok := fromFields(f)
 		r.Point = "cloudfront"
 		if id := m.get("x-edge-request-id"); id != "" && len(id) <= 128 && !strings.ContainsAny(id, " \r\n\t") {
 			r.IDKind, r.RequestID = "cloudfront", safe.Printable(id)

@@ -1,0 +1,1 @@
+{"time":"2026-06-03T09:19:06Z","ip":"192.0.2.63","host":"reports.example.test","method":"GET","path":"/internal/export","user_agent":"ExampleBrowser/1.0","status":200,"bytes":11110,"query":"all=10","observation_point":"origin"}

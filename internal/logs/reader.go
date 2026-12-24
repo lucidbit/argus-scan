@@ -456,8 +456,9 @@ func readHashed(ctx context.Context, in Input, stdin io.Reader, remaining *int64
 	})
 }
 
-// stdinReader reads standard input so that cancellation reaches it.
-func stdinReader(ctx context.Context, stdin io.Reader) io.ReadCloser {
+// StdinReader lets the CLI cancel a blocking read on process stdin.
+// Close the returned reader when the scan or interactive prompt ends.
+func StdinReader(ctx context.Context, stdin io.Reader) io.ReadCloser {
 	if _, ok := stdin.(*os.File); !ok || ctx.Done() == nil {
 		return io.NopCloser(stdin)
 	}

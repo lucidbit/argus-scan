@@ -1,0 +1,3 @@
+{"time":"2026-06-03T09:14:02Z","ip":"192.0.2.21","host":"reports.example.test","method":"GET","path":"/internal/export","query":"format=csv&all=1","status":200,"bytes":1490080,"request_id":"r-91","observation_point":"edge","edge_action":"allow"}
+{"time":"2026-06-03T09:15:18Z","ip":"192.0.2.21","host":"reports.example.test","method":"GET","path":"/internal/export","query":"format=csv&all=1","status":200,"bytes":12160,"request_id":"r-92","observation_point":"edge","edge_action":"allow"}
+{"time":"2026-06-03T09:16:43Z","ip":"192.0.2.48","host":"reports.example.test","method":"GET","path":"/internal/export","query":"format=csv&all=1","status":403,"bytes":320,"request_id":"r-93","observation_point":"edge","edge_action":"block"}

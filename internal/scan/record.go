@@ -12,7 +12,7 @@ import (
 )
 
 // The files are private to one sort. Each frame has a length and CRC,
-// eleven signed integers, then lengths and the corresponding string bytes.
+// thirteen signed integers, then lengths and the corresponding string bytes.
 // Encoding the already parsed values avoids reflection and one allocation
 // per string on every pass. The original evidence stays in the input.
 const maxFrame = 8 << 20
@@ -37,10 +37,23 @@ func (w *frameWriter) write(r *logs.Request) error {
 	if r.Edge != nil || r.LinkedOrigin != nil || r.CatchAll {
 		return errFrame
 	}
+	var flags int64
+	if r.QueryUnknown {
+		flags |= 1
+	}
+	if r.TrailingQuestion {
+		flags |= 2
+	}
+	if r.HostInferred {
+		flags |= 4
+	}
+	if r.TargetUnknown {
+		flags |= 8
+	}
 	b := append(w.buf[:0], make([]byte, 8)...)
 	for _, n := range [...]int64{r.Time.Unix(), int64(r.Time.Nanosecond()), r.Offset, int64(r.Status),
 		r.Size, r.DurationMS, int64(r.OriginStatus), int64(r.Line), int64(r.FileNumber),
-		int64(r.InputOrder), int64(r.SourceBytes), r.Win32Status} {
+		int64(r.InputOrder), int64(r.SourceBytes), r.Win32Status, flags} {
 		b = binary.AppendVarint(b, n)
 	}
 	fields := textFields(r)
@@ -99,7 +112,7 @@ func readFrame(in *bufio.Reader, r *logs.Request) error {
 }
 
 func decodeFrame(data []byte, r *logs.Request) error {
-	var v [12]int64
+	var v [13]int64
 	for i := range v {
 		n, used := binary.Varint(data)
 		if used <= 0 {
@@ -108,12 +121,12 @@ func decodeFrame(data []byte, r *logs.Request) error {
 		v[i], data = n, data[used:]
 	}
 	if v[0] < -62135596800 || v[0] >= 253402300800 || v[1] < 0 || v[1] >= 1e9 ||
-		v[2] < 0 || v[7] < 0 || v[8] < 0 || v[9] < 0 || v[10] < 0 || v[10] > logs.MaxLine || v[11] < 0 {
+		v[2] < 0 || v[7] < 0 || v[8] < 0 || v[9] < 0 || v[10] < 0 || v[10] > logs.MaxLine || v[11] < 0 || v[12] < 0 || v[12] > 15 {
 		return errFrame
 	}
 	*r = logs.Request{Time: time.Unix(v[0], v[1]).UTC(), Offset: v[2], Status: int(v[3]),
 		Size: v[4], DurationMS: v[5], OriginStatus: int(v[6]),
-		Line: int(v[7]), FileNumber: int(v[8]), InputOrder: int(v[9]), SourceBytes: int(v[10]), Win32Status: v[11]}
+		Line: int(v[7]), FileNumber: int(v[8]), InputOrder: int(v[9]), SourceBytes: int(v[10]), Win32Status: v[11], QueryUnknown: v[12]&1 != 0, TrailingQuestion: v[12]&2 != 0, HostInferred: v[12]&4 != 0, TargetUnknown: v[12]&8 != 0}
 	var lengths [18]int
 	total := 0
 	for i := range lengths {

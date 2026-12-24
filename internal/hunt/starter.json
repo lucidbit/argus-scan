@@ -1,0 +1,28 @@
+{
+  "schema": "argus.rule/1",
+  "id": "acme/export-all",
+  "revision": 1,
+  "title": "All rows requested from report export",
+  "author": "Acme Security",
+  "source": "Acme Reports · SEC-118",
+  "when": {
+    "all": [
+      {"host":"reports.example.test"},
+      {"method":"GET"},
+      {"path":"/internal/export"},
+      {"parameter":{"name":"all","equals":"1"}}
+    ]
+  },
+  "expected_use": "A scheduled reporting job uses this option.",
+  "limit": "The URL alone cannot establish who signed in or what they received.",
+  "next": "Check the export audit log for the actor, job ID and rows returned.",
+  "examples": [
+    {"expect":"match","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","query":"format=csv&all=1"}},
+    {"expect":"match","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","query":"all=%31"}},
+    {"expect":"miss","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","query":"all=10"}},
+    {"expect":"miss","request":{"host":"reports.example.test","method":"GET","path":"/internal/export-help","query":"all=1"}},
+    {"expect":"miss","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","query":""}},
+    {"expect":"unknown","request":{"host":"reports.example.test","method":"GET","path":"/internal/export"}},
+    {"expect":"unknown","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","query":"all=0&all=1"}}
+  ]
+}

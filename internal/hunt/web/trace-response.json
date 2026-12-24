@@ -1,0 +1,107 @@
+{
+  "schema": "argus.rule/1",
+  "id": "web/trace-response",
+  "revision": 1,
+  "title": "Origin recorded a response to TRACE",
+  "author": "Argus",
+  "source": "Argus web review · trace-response",
+  "when": {
+    "all": [
+      {
+        "method": "TRACE"
+      },
+      {
+        "origin.status": {
+          "between": [
+            200,
+            299
+          ]
+        }
+      },
+      {
+        "origin.bytes": {
+          "gte": 1
+        }
+      },
+      {
+        "catch_all": false
+      }
+    ]
+  },
+  "expected_use": "An authorized diagnostics tool may use this method.",
+  "limit": "A status and size cannot identify what the response contained.",
+  "next": "Check the service’s allowed methods and diagnostics schedule.",
+  "examples": [
+    {
+      "expect": "match",
+      "request": {
+        "path": "/reports",
+        "method": "TRACE",
+        "origin": {
+          "status": 200,
+          "bytes": 128
+        },
+        "catch_all": false
+      }
+    },
+    {
+      "expect": "miss",
+      "request": {
+        "path": "/reports",
+        "method": "GET",
+        "origin": {
+          "status": 200,
+          "bytes": 200
+        },
+        "catch_all": false
+      }
+    },
+    {
+      "expect": "miss",
+      "request": {
+        "path": "/reports",
+        "method": "TRACE",
+        "origin": {
+          "status": 403,
+          "bytes": 12
+        },
+        "catch_all": false
+      }
+    },
+    {
+      "expect": "miss",
+      "request": {
+        "path": "/reports",
+        "method": "TRACE",
+        "origin": {
+          "status": 200,
+          "bytes": 0
+        },
+        "catch_all": false
+      }
+    },
+    {
+      "expect": "miss",
+      "request": {
+        "path": "/reports",
+        "method": "TRACE",
+        "origin": {
+          "status": 200,
+          "bytes": 128
+        },
+        "catch_all": true
+      }
+    },
+    {
+      "expect": "unknown",
+      "request": {
+        "method": "TRACE",
+        "path": "/",
+        "edge": {
+          "status": 200,
+          "bytes": 123
+        }
+      }
+    }
+  ]
+}

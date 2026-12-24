@@ -398,7 +398,7 @@ func inputUnit(ctx context.Context, in Input, stdin io.Reader) unit {
 	}
 	switch {
 	case in.Path == "-":
-		u.open = func() (io.ReadCloser, error) { return stdinReader(ctx, stdin), nil }
+		u.open = func() (io.ReadCloser, error) { return StdinReader(ctx, stdin), nil }
 	default:
 		u.disk = in.Path
 		u.open = func() (io.ReadCloser, error) { return os.Open(in.Path) }

@@ -31,6 +31,7 @@ func TestSortFrameRoundTrip(t *testing.T) {
 	large.Time = time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
 	large.Agent = strings.Repeat("abc", 70000)
 	large.Status, large.Size = -1, -1
+	large.HostInferred, large.QueryUnknown, large.TrailingQuestion, large.TargetUnknown = true, true, true, true
 	samples := []logs.Request{frameSample(), large, {}, frameSample()}
 	var data bytes.Buffer
 	w := frameWriter{out: bufio.NewWriter(&data)}

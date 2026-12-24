@@ -15,7 +15,15 @@ import (
 	"github.com/lucidbit/argus-scan/internal/safe"
 )
 
+// RequestHit is a single-row decision before visit-level deduplication.
+type RequestHit struct{ ID, Level string }
+
+// RequestObserver borrows the immutable row and its hits for this call only.
+type RequestObserver func(*logs.Request, []RequestHit) error
+
 type activity struct {
+	hits                                            []RequestHit
+	historical                                      bool
 	maxRoutes                                       int
 	routine                                         routineContext
 	nextDay                                         time.Time
@@ -84,6 +92,13 @@ func (v *activity) route(k key) *routeState {
 	return x
 }
 
+func (v *activity) requestCheck(name, level, reason string, r *logs.Request, prior *Record) {
+	if v.hits != nil {
+		v.hits = append(v.hits, RequestHit{name, level})
+	}
+	v.check(name, level, reason, r, prior)
+}
+
 func (v *activity) check(name, level, reason string, r *logs.Request, prior *Record) {
 	if old := v.rules[name]; priority(old.Priority) >= priority(level) {
 		return
@@ -108,6 +123,11 @@ func (v *activity) threshold(name, level string, n int, unit, detail string, r *
 // Add receives a chronological segment, possibly one of many for the
 // same visit. Counters and rolling windows survive segment boundaries.
 func (a *Analyzer) Add(rows []logs.Request, observations []detect.Observation) {
+	_ = a.Observe(rows, observations, nil)
+}
+
+// Observe forwards every eligible logical request, including unflagged visits.
+func (a *Analyzer) Observe(rows []logs.Request, observations []detect.Observation, cb RequestObserver) error {
 	if a.visit == nil {
 		r := &rows[0]
 		a.visit = &activity{
@@ -117,8 +137,22 @@ func (a *Analyzer) Add(rows []logs.Request, observations []detect.Observation) {
 		}
 	}
 	for i := range rows {
+		if cb != nil {
+			if a.visit.hits == nil {
+				a.visit.hits = []RequestHit{}
+			}
+			a.visit.hits = a.visit.hits[:0]
+		} else {
+			a.visit.hits = nil
+		}
 		a.observe(a.visit, &rows[i], observations[i])
+		if cb != nil {
+			if err := cb(&rows[i], a.visit.hits); err != nil {
+				return err
+			}
+		}
 	}
+	return nil
 }
 
 func (a *Analyzer) observe(v *activity, r *logs.Request, o detect.Observation) {
@@ -149,18 +183,22 @@ func (a *Analyzer) observe(v *activity, r *logs.Request, o detect.Observation) {
 		if m == high {
 			reason = "The logged address matched an exact local indicator on this date."
 		}
-		v.check("IOC", m, reason, r, nil)
+		v.requestCheck("IOC", m, reason, r, nil)
 	}
 	// A visit is bound to one client. Check a historical address once per
 	// UTC day, including visits that cross a validity boundary.
 	if !r.Time.Before(v.nextDay) {
 		v.nextDay = r.Time.Truncate(24 * time.Hour).Add(24 * time.Hour)
-		if a.options.Watch.historicalMatch(r.IP, r.Time) {
+		v.historical = a.options.Watch.historicalMatch(r.IP, r.Time)
+		if v.historical {
 			v.check("HISTORICAL-IP", medium, "The client address appears in the dated IRTEX 0.2.0-alpha snapshot for this UTC day. Shared or reassigned addresses can match. Verify independent evidence.", r, nil)
 		}
 	}
+	if v.historical && v.hits != nil {
+		v.hits = append(v.hits, RequestHit{"HISTORICAL-IP", medium})
+	}
 	if w := a.options.Keyword; w != "" && (strings.Contains(strings.ToLower(uri), w) || strings.Contains(strings.ToLower(r.Agent), w) || strings.Contains(strings.ToLower(r.Referer), w)) {
-		v.check("KEYWORD", medium, "An operator-supplied search term matched a request field.", r, nil)
+		v.requestCheck("KEYWORD", medium, "An operator-supplied search term matched a request field.", r, nil)
 	}
 
 	cfg := a.options.Config
@@ -253,11 +291,11 @@ func (a *Analyzer) collection(v *activity, r *logs.Request, o detect.Observation
 			v.threshold("EXFIL-VOLUME", medium, cfg.VolumeMB, "MB", "of observed non-default 2xx responses.", r)
 		}
 		if r.Size >= 10_000_000 {
-			v.check("BIG-RESPONSE", medium, "A 2xx response reached 10 MB.", r, nil)
+			v.requestCheck("BIG-RESPONSE", medium, "A 2xx response reached 10 MB.", r, nil)
 		}
 		if r.Size >= 1_000_000 {
 			if route := a.baseline.routes[routeKey{id(r.Scope), k}]; route != nil && route.small >= 3 && r.Size >= 20*route.largestSmall {
-				v.check("LARGE-ANSWER", high, "Response at least 20 times larger than three or more sub-megabyte responses on this path.", r, nil)
+				v.requestCheck("LARGE-ANSWER", high, "Response at least 20 times larger than three or more sub-megabyte responses on this path.", r, nil)
 			}
 		}
 	}
@@ -425,7 +463,12 @@ func (a *Analyzer) signals(v *activity, r *logs.Request, o detect.Observation, i
 	path := info.lower
 	// A shared client needs independent evidence on this very request.
 	// Another client may be using the same address during the visit.
-	if m := o.ARTEX; m != nil && m.Strength > v.artexStrength && (m.Strength != frameworks.SharedClient || len(o.Kinds) > 0) {
+	m := o.ARTEX
+	eligible := m != nil && (m.Strength != frameworks.SharedClient || len(o.Kinds) > 0)
+	if eligible && v.hits != nil {
+		v.hits = append(v.hits, RequestHit{ARTEXUA, low})
+	}
+	if eligible && m.Strength > v.artexStrength {
 		e := record(r)
 		e.UserAgent = m.Token
 		reason := "Matched " + m.What + ". Client labels can be imitated."
@@ -436,10 +479,13 @@ func (a *Analyzer) signals(v *activity, r *logs.Request, o detect.Observation, i
 		v.artexStrength = m.Strength
 	}
 	for _, h := range o.Exploits {
+		if v.hits != nil {
+			v.hits = append(v.hits, RequestHit{h.Signature.Check, h.Level})
+		}
 		a.exploit(v, r, h)
 	}
 	if o.ClientType == "attack-tool" {
-		v.check("SCANNER-LABEL", low, "The User-Agent names a scanning tool. Clients can claim arbitrary names. Check authorized assessment schedules.", r, nil)
+		v.requestCheck("SCANNER-LABEL", low, "The User-Agent names a scanning tool. Clients can claim arbitrary names. Check authorized assessment schedules.", r, nil)
 	}
 	marker := o.Marker || o.ClientType == "ai-agent" || a.testLabel(r.Agent)
 	if marker && v.lastMarker == nil {
@@ -496,7 +542,7 @@ func (a *Analyzer) signals(v *activity, r *logs.Request, o detect.Observation, i
 		if ok && r.Query != "" {
 			level = high
 		}
-		v.check("UPLOAD-SCRIPT", level, "A request targeted a server script in an upload or temporary directory.", r, nil)
+		v.requestCheck("UPLOAD-SCRIPT", level, "A request targeted a server script in an upload or temporary directory.", r, nil)
 	}
 	if !attack {
 		return
@@ -538,12 +584,12 @@ func (a *Analyzer) signals(v *activity, r *logs.Request, o detect.Observation, i
 		if kind == "exploit" && named {
 			continue
 		}
-		v.check("REQUEST-"+strings.ToUpper(kind), level, "Request pattern matched "+kind+". "+response, r, nil)
+		v.requestCheck("REQUEST-"+strings.ToUpper(kind), level, "Request pattern matched "+kind+". "+response, r, nil)
 		if kind == "sqli" && r.DurationMS > 0 {
 			if m := delay.FindStringSubmatch(safe.Decode(uri, true)); m != nil {
 				n, _ := strconv.ParseInt(m[1], 10, 64)
 				if n >= 2 && n*1000 <= r.DurationMS && r.DurationMS <= n*1000+3000 {
-					v.check("SQLI-TIME", high, "Logged request duration was consistent with a delay marker. Check backend timings.", r, nil)
+					v.requestCheck("SQLI-TIME", high, "Logged request duration was consistent with a delay marker. Check backend timings.", r, nil)
 				}
 			}
 		}

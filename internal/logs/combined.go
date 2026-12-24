@@ -31,15 +31,20 @@ type Request struct {
 	Headers string
 	// Win32Status is the IIS sc-win32-status, zero when absent. With the
 	// status it can tell how ASP.NET refused a request.
-	Win32Status  int64
-	DurationMS   int64
-	OriginStatus int    // ALB or edge log only, zero when absent
-	Scope        string // immutable application and observation point partition
-	CatchAll     bool
-	Line         int
-	FileNumber   int
-	InputOrder   int // request number across the complete input, before sorting
-	SourceBytes  int // include any retained, unparsed tail in memory estimates
+	Win32Status      int64
+	DurationMS       int64
+	OriginStatus     int    // ALB or edge log only, zero when absent
+	Scope            string // immutable application and observation point partition
+	CatchAll         bool
+	CatchUnknown     bool // assigned after sorting when the baseline could not classify this response
+	QueryUnknown     bool // path-only column without a logged query
+	TargetUnknown    bool // empty split query cannot distinguish "/path" from "/path?"
+	TrailingQuestion bool // explicit empty query separator in the original target
+	HostInferred     bool // fallback label, not a logged application host
+	Line             int
+	FileNumber       int
+	InputOrder       int // request number across the complete input, before sorting
+	SourceBytes      int // include any retained, unparsed tail in memory estimates
 }
 
 func (r Request) URI() string {
@@ -103,6 +108,10 @@ func quoted(s string) (v, rest string, ok bool) {
 }
 
 var methodName = regexp.MustCompile(`^[A-Za-z_-]{1,20}$`)
+
+// ValidMethod reports whether a method can be represented by the parser.
+func ValidMethod(s string) bool { return methodName.MatchString(s) }
+
 var protocol = regexp.MustCompile(`^HTTP/[\d.]+$`)
 
 func splitRequest(s string) (method, path, query string) {
@@ -192,6 +201,11 @@ func Parse(line string) (Request, bool) {
 		r.User = safe.Printable(user)
 	}
 	r.Method, r.Path, r.Query = splitRequest(request)
+	r.TrailingQuestion = emptyQueryMark(request, r.Query)
+	if r.Method == "" {
+		r.QueryUnknown = true
+		r.TargetUnknown = true
+	}
 	if ref, line, ok := quoted(line); ok {
 		if ua, _, ok := quoted(line); ok {
 			r.Referer, r.Agent = ref, ua

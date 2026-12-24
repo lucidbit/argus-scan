@@ -136,6 +136,7 @@ func azureGateway(m fields) (Request, bool) {
 		"origin_status": m.get("properties.serverStatus"), "bytes": m.get("properties.sentBytes"),
 		"user_agent": m.get("properties.userAgent"), "observation_point": "azure-app-gateway",
 	}
+	splitTarget := f["url"] == "" && !strings.Contains(m["properties.requestUri"], "?")
 	if f["url"] == "" {
 		// Version 1 logs the path and the query apart.
 		f["url"] = m.get("properties.requestUri")
@@ -149,6 +150,10 @@ func azureGateway(m fields) (Request, bool) {
 		f["duration"] = strconv.FormatFloat(float64(ms)/1000, 'f', 3, 64)
 	}
 	r, ok := fromFields(f)
+	if splitTarget && r.Query == "" {
+		r.QueryUnknown = !m.has("properties.requestQuery")
+		r.TargetUnknown = true
+	}
 	r.Point = "azure-app-gateway"
 	return r, ok
 }

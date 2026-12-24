@@ -1,0 +1,93 @@
+{
+  "schema": "argus.rule/1",
+  "id": "web/diagnostic-response",
+  "revision": 1,
+  "title": "Large origin response on a diagnostic route",
+  "author": "Argus",
+  "source": "Argus web review · diagnostic-response",
+  "when": {
+    "all": [
+      {
+        "method": "GET"
+      },
+      {
+        "path": "/actuator/heapdump"
+      },
+      {
+        "origin.status": 200
+      },
+      {
+        "origin.bytes": {
+          "gte": 1048576
+        }
+      },
+      {
+        "catch_all": false
+      }
+    ]
+  },
+  "expected_use": "An authorized service engineer may have collected diagnostics.",
+  "limit": "The route and size cannot establish the file type or contents.",
+  "next": "Check diagnostic collection jobs and service access records for this time.",
+  "examples": [
+    {
+      "expect": "match",
+      "request": {
+        "path": "/actuator/heapdump",
+        "method": "GET",
+        "origin": {
+          "status": 200,
+          "bytes": 1048576
+        },
+        "catch_all": false
+      }
+    },
+    {
+      "expect": "miss",
+      "request": {
+        "path": "/actuator/heapdump",
+        "method": "GET",
+        "origin": {
+          "status": 200,
+          "bytes": 1048575
+        },
+        "catch_all": false
+      }
+    },
+    {
+      "expect": "miss",
+      "request": {
+        "path": "/actuator/heapdump",
+        "method": "GET",
+        "origin": {
+          "status": 404,
+          "bytes": 1048576
+        },
+        "catch_all": false
+      }
+    },
+    {
+      "expect": "miss",
+      "request": {
+        "path": "/docs/actuator/heapdump",
+        "method": "GET",
+        "origin": {
+          "status": 200,
+          "bytes": 1048576
+        },
+        "catch_all": false
+      }
+    },
+    {
+      "expect": "unknown",
+      "request": {
+        "path": "/actuator/heapdump",
+        "method": "GET",
+        "origin": {
+          "status": 200
+        },
+        "catch_all": false
+      }
+    }
+  ]
+}

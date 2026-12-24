@@ -59,6 +59,7 @@ func parseHAProxy(line string) (Request, bool) {
 	r, ok := fromFields(fields{"timestamp": t.Format(time.RFC3339Nano), "ip": addr.Addr().String(), "host": frontend,
 		"status": status, "bytes": size, "request": request})
 	r.Point, r.Precision = "haproxy", precision(stamp)
+	r.HostInferred = true // frontend labels are native scopes, not logged hostnames
 	return r, ok
 }
 
