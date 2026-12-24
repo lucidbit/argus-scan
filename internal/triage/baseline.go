@@ -156,7 +156,11 @@ func (b *Baseline) Classify(r *logs.Request) {
 	}
 	app := id(r.Scope)
 	for _, k := range []pageKey{{app, r.Size, false}, {app, r.Size - int64(len(r.URI())), true}} {
+		if b.PageLimit && b.pages[k] == nil && k.size > 0 {
+			r.CatchUnknown = true
+		}
 		if p := b.pages[k]; p != nil && p.known {
+			r.CatchUnknown = false
 			r.CatchAll = true
 			return
 		}

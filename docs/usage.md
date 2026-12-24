@@ -107,6 +107,13 @@ Every report records the SHA-256 of what it wrote. A report directory has `SHA25
 
 - Use `--jsonl` for a [ranked report](detection.md#json-contract). The first line is a summary. Reports retain up to 500 visits and 100 rotation groups by default.
 - Use `--events` for an [event stream](detection.md#event-stream) that bypasses those report limits. Import `incident` and `rotation` records. Check the final `summary` for counts and `read.partial`. A missing summary means the stream is incomplete.
+- Use `--matches` for [all matching requests](rules.md#export-and-verify). One request carries all its per-request hits, whether or not its visit was retained. Require the final summary.
+
+## Optional rule packs
+
+The [offline pilot](rules.md) adds grouped request leads, rule coverage and source references. Start with `argus demo --profile hunt -o tour`. Use `--rules DIR` for local drafts or `--pack FILE --trust team=KEY.pub` for an independently trusted team pack. No external files are required for `--profile hunt`. The existing `argus hunt` command remains a scan alias.
+
+The private report keeps `read.partial` for input and analysis coverage. With the request review enabled, top-level `partial` also includes `hunt.rules_partial`. A lead does not change native scoring. An explicit `--matches` export on its own leaves the core exit decision unchanged.
 
 ## Exit codes
 
@@ -116,9 +123,9 @@ Check coverage even when Argus finds suspicious activity. With `--strict`, parti
 | --- | --- |
 | `0` | No findings and adequate coverage, or a successful utility command such as `demo` or `selftest` |
 | `1` | Usage, input, processing, or output error |
-| `2` | Findings, including possible IP rotation, even with partial coverage by default |
+| `2` | Native findings, possible IP rotation or an opted-in rule lead, even with partial coverage by default |
 | `3` | Incomplete coverage under `--strict`, with or without findings |
-| `4` | Incomplete coverage without findings |
+| `4` | Incomplete coverage without findings or leads |
 | `130` | Interrupted |
 
 Diagnostics go to standard error. A failed write, including a closed output pipe, returns `1`. A report directory already written successfully remains available.
@@ -167,6 +174,7 @@ A scan uses several cores. Up to four parse lines while another reads them, sort
 
 ## Upgrading
 
+- **From 0.9.0** — Existing scans use the same core profile. To review individual requests with the [rule pack pilot](rules.md), add `--profile hunt`. The existing `argus hunt` alias still runs a normal scan. When you enable optional rules, a lead can produce exit code `2` even if there are no flagged visits. Check the top-level `partial` field in private JSON for both input and rule coverage. The new `--matches` stream has its own [record format and final summary](rules.md#export-and-verify). Existing `--events` and `--jsonl` consumers can keep their current commands.
 - **From 0.8.0** — The [exploit catalog](detection.md#catalog) names 62 more exploits, such as MOVEit Transfer, Citrix Bleed, ProxyShell, SharePoint ToolShell, ThinkPHP and Ivanti EPMM, each with its own check in place of a generic `REQUEST-*` check, so counts of named exploits rise on the same logs. Exploit labels and `findings.csv` add `CISA KEV` and `ransomware` from an embedded snapshot of the KEV catalog, and `exploits` entries add `known_exploited`. Signatures can now read the method and Referer and combine them with the target and the User-Agent, so the same target can be an exploit attempt for one method and a probe for another, and a rule can leave out requests that one of the application's own pages sent. Repeated slashes in a path no longer hide a match. `--timeline` adds `timeline.csv` to a report directory, and `--ip` or `--ip-file` follow addresses and report those never seen, in `read.watch`. A new setting, `max_timeline_rows`, bounds the timeline. Reports record the SHA-256 of every file they write: `SHA256SUMS` and `provenance.outputs` in a report directory, and `NAME.sha256` beside a single file. `argus verify` checks them. Argus reads [more layouts](detection.md#input-layouts): syslog-wrapped records, `gcp-http`, `azure-front-door`, `azure-app-gateway`, nested ECS JSON and headered `csv` and `tsv` exports. Lines that earlier runs skipped can now count as requests, so coverage and findings can rise on the same logs. The new edge points `gcp-lb`, `azure-front-door`, `azure-cdn` and `azure-app-gateway` keep their status separate from origin responses. Argus reads xz and Zstandard files and ZIP and tar archives, including nested archives. A tar archive was earlier read as one text file, which lost the records next to each member's header. `read.files` adds an entry for each archive, with `members`, before entries for its members. Two [rotation rules](detection.md#possible-ip-rotation) link addresses whose uses come no more than seven days apart: `SHARED-SHELL` for one rarely used script answering several addresses, such as a web shell reused from a new address, and `SHARED-ATTACK` for the same specific payload from two to five addresses, one of which got a 2xx. A numbered script in an upload folder that answered several addresses is reported as `SHARED-SHELL` in place of `SHARED-SCRIPT`. Scans of most logs run about 1.7 to 2.3 times faster on a machine with several cores, and up to 1.9 times on one, with the same results. Thousands of small files, and lines with targets of many kilobytes, gain less. Sort batches are about 16 MiB, written in the background, and disk merges open up to 64 runs.
 - **From 0.7.0** — Visits that match the [PHP2Shell signature](detection.md#php2shell-cve-2026-109618-cve-2026-109619) get the `PHP2SHELL` check and a `PHP2SHELL` entry in `exploits`. A signature can now match the User-Agent, so a visit can be named from its User-Agent alone. Some NemesIIS requests in ANSI-encoded IIS logs that 0.7.0 missed are now named, so counts can rise on the same logs. Output formats are unchanged.
 - **From 0.6.1** — Visits with a [known exploit](detection.md#known-exploits) get a named check, such as `NEMESIIS`, in place of `REQUEST-EXPLOIT`, and `exploits` and `related` fields in JSON and the event stream. IIS evidence adds `win32_status`. `findings.csv` appends an `exploits` column. IIS records that contain Unicode spaces or an ANSI question mark in `cs-uri-stem`, and IIS site logs without `cs-method`, are no longer skipped, so coverage and counts can rise on the same logs. Request headers logged as IIS custom fields are read.

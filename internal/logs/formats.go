@@ -121,6 +121,24 @@ func (p *Parser) fallback(line string) (Request, string) {
 
 type fields map[string]string
 
+func emptyQueryMark(request, query string) bool {
+	if query != "" {
+		return false
+	}
+	_, tail, _ := strings.Cut(request, " ")
+	target, _, _ := strings.Cut(tail, " ")
+	return strings.HasSuffix(target, "?")
+}
+
+func (f fields) has(keys ...string) bool {
+	for _, k := range keys {
+		if _, ok := f[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 func (f fields) get(keys ...string) string {
 	for _, k := range keys {
 		if v := f[k]; v != "" && v != "-" {
@@ -387,6 +405,7 @@ func fromFields(m fields) (Request, bool) {
 	r.Host = strings.ToLower(m.get("cs-host", "host", "http_host", "server_name", "request.host", "ClientRequestHost", "RequestHost", "url.domain"))
 	if r.Host == "" && m["s-ip"] != "" {
 		r.Host = m.get("s-ip")
+		r.HostInferred = true
 		if m.get("s-port") != "" {
 			r.Host += ":" + m["s-port"]
 		}
@@ -420,6 +439,17 @@ func fromFields(m fields) (Request, bool) {
 	}
 	if _, logged := m["cs-method"]; logged && r.Method == "" || r.Path == "" {
 		return r, false
+	}
+	// Keep field availability before normalizing the empty query.
+	if request := m.get("request"); request != "" {
+		r.QueryUnknown = r.Method == ""
+		r.TargetUnknown = r.Method == ""
+		r.TrailingQuestion = emptyQueryMark(request, r.Query)
+	} else if m.get("cs-uri-stem") == "" && strings.Contains(target, "?") {
+		r.TrailingQuestion = r.Query == "" && strings.HasSuffix(target, "?")
+	} else if m.get("cs-uri-stem", "path", "RequestPath", "url.path") == target && m.get("request_uri", "uri", "url", "request.uri", "ClientRequestURI", "url.original") != target {
+		r.QueryUnknown = !m.has("cs-uri-query", "query_string", "args", "query", "url.query")
+		r.TargetUnknown = m.get("cs-uri-query", "query_string", "args", "query", "url.query") == ""
 	}
 	if q := m.get("cs-uri-query", "query_string", "args", "query", "url.query"); r.Query == "" {
 		r.Query = safe.Printable(q)
@@ -531,6 +561,7 @@ func parseBalancer(line, format string) (Request, bool) {
 		}
 	}
 	r.Method, r.Path, r.Query = splitRequest(line1)
+	r.TrailingQuestion = emptyQueryMark(line1, r.Query)
 	if r.Method == "" {
 		return r, false
 	}
@@ -542,6 +573,7 @@ func parseBalancer(line, format string) (Request, bool) {
 		r.Host = strings.ToLower(u.Host)
 	} else if format != "nginx-proxy" {
 		r.Host = safe.Printable(f[2])
+		r.HostInferred = true // the load balancer name is not an application host
 	}
 	return r, len(r.Host) <= 255
 }

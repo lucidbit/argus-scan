@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lucidbit/argus-scan/internal/detect"
+	"github.com/lucidbit/argus-scan/internal/hunt"
 	"github.com/lucidbit/argus-scan/internal/scan"
 	"github.com/lucidbit/argus-scan/internal/triage"
 )
@@ -97,7 +98,14 @@ func findings(r *scan.Result) []findingRow {
 //go:embed report.html
 var page string
 
+//go:embed hunt.html
+var leads string
+
 var htmlReport = template.Must(template.New("report").Funcs(template.FuncMap{
+	"kind": outcome, "facts": facts, "sourceTitle": sourceTitle, "missing": missing, "guidance": guidance, "emptyReview": emptyReview,
+	"checksFor": checksFor, "reviewSource": reviewSource,
+	"offset":      func(n int) int { return n - 1 },
+	"clock":       func(t time.Time) string { return t.UTC().Format("02 Jan 2006 · 15:04:05") },
 	"attackLabel": attackLabel,
 	"exploit":     exploitLabel,
 	"quoteAll":    quoteAll,
@@ -105,10 +113,14 @@ var htmlReport = template.Must(template.New("report").Funcs(template.FuncMap{
 	"plural":      plural,
 	"clients":     func(values []string) string { return strings.Join(values, ", ") },
 	"utc":         func(t time.Time) string { return t.Format(time.RFC3339Nano) },
-}).Parse(page))
+}).Parse(page + strings.TrimSpace(leads)))
 
 func HTML(w io.Writer, r *scan.Result, share bool) error {
 	data := struct {
+		Hunt                              *hunt.Review
+		Counts                            *hunt.Counts
+		Links                             map[string][]string
+		Demo                              bool
 		Version                           string
 		Partial, Share                    bool
 		Requests, Visits, Groups, Skipped int
@@ -120,10 +132,26 @@ func HTML(w io.Writer, r *scan.Result, share bool) error {
 	}{Version: Version, Share: share, Partial: Partial(r), Requests: r.Stats.Requests, Visits: r.Review.Total, Groups: r.Review.RotationTotal, Skipped: r.Stats.Skipped}
 	data.Severities, data.Priorities = r.Review.Severities, r.Review.Priorities
 	data.OmittedVisits, data.OmittedGroups = r.Review.Omitted, r.Review.RotationOmitted
+	if r.Hunt != nil {
+		data.Counts = &r.Hunt.Counts
+		data.Demo = r.Hunt.Demo
+	}
 	if !share {
 		c := coverage(r)
 		data.Read = &c
 		data.Rows = findings(r)
+		if r.Hunt != nil {
+			data.Hunt = r.Hunt
+			data.Links = map[string][]string{}
+			for _, row := range data.Rows {
+				for _, e := range row.Evidence {
+					k := fmt.Sprintf("%d:%d", e.Record.FileNumber, e.Record.Line)
+					if !slices.Contains(data.Links[k], row.ID) {
+						data.Links[k] = append(data.Links[k], row.ID)
+					}
+				}
+			}
+		}
 		data.Limits = r.Review.Limits
 	}
 	return htmlReport.Execute(w, data)
@@ -148,14 +176,31 @@ func CSV(w io.Writer, r *scan.Result, table string) error {
 		_ = out.Write(values) // checked via Error after the final Flush
 	}
 	switch table {
+	case "rules", "leads":
+		if err := huntCSV(r.Hunt, table, write, out.Error); err != nil {
+			return err
+		}
+		out.Flush()
+		return out.Error()
 	case "summary":
 		s, p := r.Review.Severities, r.Review.Priorities
-		write("requests", "visits_to_review", "possible_rotation_groups", "skipped", "partial",
-			"severity_critical", "severity_high", "severity_medium", "severity_low", "priority_high", "priority_medium", "priority_low", "omitted_visits", "omitted_rotation_groups")
-		write(strconv.Itoa(r.Stats.Requests), strconv.Itoa(r.Review.Total), strconv.Itoa(r.Review.RotationTotal), strconv.Itoa(r.Stats.Skipped), strconv.FormatBool(Partial(r)),
+		keys := []string{"requests", "visits_to_review", "possible_rotation_groups", "skipped", "partial",
+			"severity_critical", "severity_high", "severity_medium", "severity_low", "priority_high", "priority_medium", "priority_low", "omitted_visits", "omitted_rotation_groups"}
+		values := []string{strconv.Itoa(r.Stats.Requests), strconv.Itoa(r.Review.Total), strconv.Itoa(r.Review.RotationTotal), strconv.Itoa(r.Stats.Skipped), strconv.FormatBool(Partial(r)),
 			strconv.Itoa(s["critical"]), strconv.Itoa(s["high"]), strconv.Itoa(s["medium"]), strconv.Itoa(s["low"]),
 			strconv.Itoa(p["high"]), strconv.Itoa(p["medium"]), strconv.Itoa(p["low"]),
-			strconv.Itoa(r.Review.Omitted), strconv.Itoa(r.Review.RotationOmitted))
+			strconv.Itoa(r.Review.Omitted), strconv.Itoa(r.Review.RotationOmitted)}
+		if h := r.Hunt; h != nil {
+			c := h.Counts
+			if h.Demo {
+				keys = append(keys, "synthetic")
+				values = append(values, "true")
+			}
+			keys = append(keys, "matching_requests", "hits", "lead_requests", "lead_hits", "native_only", "optional_only", "overlap", "rules_partial")
+			values = append(values, strconv.Itoa(c.Matching), strconv.Itoa(c.Hits), strconv.Itoa(c.Leads), strconv.Itoa(c.LeadHits), strconv.Itoa(c.NativeOnly), strconv.Itoa(c.OptionalOnly), strconv.Itoa(c.Overlap), strconv.FormatBool(h.RulesPartial))
+		}
+		write(keys...)
+		write(values...)
 		out.Flush()
 		return out.Error()
 	case "findings":

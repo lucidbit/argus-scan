@@ -1,0 +1,98 @@
+{
+  "schema": "argus.rule/1",
+  "id": "web/remote-file-change",
+  "revision": 1,
+  "title": "Origin recorded a file copy or move response",
+  "author": "Argus",
+  "source": "Argus web review · remote-file-change",
+  "when": {
+    "all": [
+      {
+        "any": [
+          {
+            "method": "COPY"
+          },
+          {
+            "method": "MOVE"
+          }
+        ]
+      },
+      {
+        "any": [
+          {
+            "origin.status": 201
+          },
+          {
+            "origin.status": 204
+          }
+        ]
+      },
+      {
+        "catch_all": false
+      }
+    ]
+  },
+  "expected_use": "File synchronization and document management clients use these methods.",
+  "limit": "A response does not establish authorization or a lasting file change.",
+  "next": "Compare the actor and destination with the document service audit log.",
+  "examples": [
+    {
+      "expect": "match",
+      "request": {
+        "path": "/reports",
+        "method": "MOVE",
+        "origin": {
+          "status": 204,
+          "bytes": 0
+        },
+        "catch_all": false
+      }
+    },
+    {
+      "expect": "match",
+      "request": {
+        "path": "/reports",
+        "method": "COPY",
+        "origin": {
+          "status": 201,
+          "bytes": 23
+        },
+        "catch_all": false
+      }
+    },
+    {
+      "expect": "miss",
+      "request": {
+        "path": "/reports",
+        "method": "MOVE",
+        "origin": {
+          "status": 403,
+          "bytes": 200
+        },
+        "catch_all": false
+      }
+    },
+    {
+      "expect": "miss",
+      "request": {
+        "path": "/reports",
+        "method": "POST",
+        "origin": {
+          "status": 201,
+          "bytes": 130
+        },
+        "catch_all": false
+      }
+    },
+    {
+      "expect": "unknown",
+      "request": {
+        "method": "COPY",
+        "path": "/files",
+        "edge": {
+          "status": 201
+        }
+      }
+    }
+  ]
+}

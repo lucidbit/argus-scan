@@ -1,0 +1,27 @@
+{
+  "schema": "argus.rule/1",
+  "id": "acme/export-all",
+  "revision": 2,
+  "title": "All rows requested with an origin 2xx",
+  "author": "Acme Security",
+  "source": "Acme Reports · SEC-118",
+  "when": {
+    "all": [
+      {"host":"reports.example.test"},
+      {"method":"GET"},
+      {"path":"/internal/export"},
+      {"parameter":{"name":"all","equals":"1"}},
+      {"origin.status":{"between":[200,299]}}
+    ]
+  },
+  "expected_use": "A scheduled reporting job uses this option.",
+  "limit": "An origin 2xx cannot confirm what the user received.",
+  "next": "Check the export audit log for the actor, job ID and rows returned.",
+  "examples": [
+    {"expect":"match","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","query":"format=csv&all=1","origin":{"status":200}}},
+    {"expect":"miss","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","query":"format=csv&all=1","origin":{"status":403}}},
+    {"expect":"miss","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","query":"all=10","origin":{"status":200}}},
+    {"expect":"unknown","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","query":"format=csv&all=1","edge":{"status":200}}},
+    {"expect":"unknown","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","query":"format=csv&all=1","edge":{"status":403,"action":"block"}}}
+  ]
+}

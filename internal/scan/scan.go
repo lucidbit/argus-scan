@@ -14,6 +14,7 @@ import (
 	"github.com/lucidbit/argus-scan/internal/detect"
 	"github.com/lucidbit/argus-scan/internal/exploits"
 	"github.com/lucidbit/argus-scan/internal/frameworks"
+	"github.com/lucidbit/argus-scan/internal/hunt"
 	"github.com/lucidbit/argus-scan/internal/logs"
 	"github.com/lucidbit/argus-scan/internal/safe"
 	"github.com/lucidbit/argus-scan/internal/triage"
@@ -26,6 +27,7 @@ type Options struct {
 	SeparateFiles  bool
 	Top            int
 	Triage         triage.Options
+	OnRequest      triage.RequestObserver
 	OnIncident     func(*triage.Incident) error
 	// Watch follows addresses and networks. Timeline keeps every request
 	// of the findings and watched addresses, up to TimelineRows.
@@ -34,6 +36,7 @@ type Options struct {
 	TimelineRows int
 }
 type Result struct {
+	Hunt                                                    *hunt.Review `json:"-"`
 	Allowed                                                 []triage.Record
 	Correlation                                             Correlation
 	Selection                                               logs.Selection
@@ -140,6 +143,7 @@ func analyze(ctx context.Context, files []logs.Input, stdin io.Reader, progress 
 		}
 		if o.SeparateFiles && r.Host == "" {
 			r.Host = r.File
+			r.HostInferred = true
 		}
 		if canJoin {
 			joins.observe(&r)
@@ -190,7 +194,9 @@ func analyze(ctx context.Context, files []logs.Input, stdin io.Reader, progress 
 			progress("Checking", fmt.Sprintf("%d%% of %s requests (%s visits from %s addresses)", int(float64(checked)*100/float64(stats.Requests)), safe.Count(stats.Requests), safe.Count(out.Visits), safe.Count(out.Addresses)))
 		}
 		v, p, observed := engine.Inspect(visit, o.ExperimentalAI)
-		review.Add(visit, observed)
+		if err := review.Observe(visit, observed, o.OnRequest); err != nil {
+			return err
+		}
 		v.Segment = continued || more
 		// A busy visit's earlier segments are spooled before its result is
 		// known and rewound if it ends without a finding.

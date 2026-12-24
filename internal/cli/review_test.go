@@ -23,7 +23,7 @@ func TestDemoAndTypedLines(t *testing.T) {
 			Type, Version string
 			Data          json.RawMessage
 		}
-		if err := json.Unmarshal([]byte(s), &item); err != nil || item.Version != "0.9.0" || len(item.Data) == 0 {
+		if err := json.Unmarshal([]byte(s), &item); err != nil || item.Version != "0.10.0" || len(item.Data) == 0 {
 			t.Error("invalid typed record")
 		}
 		counts[item.Type]++

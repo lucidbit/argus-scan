@@ -15,7 +15,7 @@ import (
 	"github.com/lucidbit/argus-scan/internal/triage"
 )
 
-const Version = "0.9.0"
+const Version = "0.10.0"
 
 // An empty collection is an array or object. A missing decision, measurement
 // or exposure assessment is null. Keep these distinct for downstream tools.
@@ -176,11 +176,20 @@ func writeJSON(w io.Writer, r *scan.Result, outputs []Output) error {
 		"enrichment": map[string]string{}, "inputs": r.Stats.Files,
 		"selection": r.Selection, "separate_files": r.SeparateFiles,
 	}
+	if r.Hunt != nil {
+		provenance["content"] = r.Hunt.Content
+	}
 	if outputs != nil {
 		provenance["outputs"] = outputs
 	}
 	if err := enc.Encode(provenance); err != nil {
 		return err
+	}
+	if r.Hunt != nil {
+		fmt.Fprintf(out, ",\"partial\":%t,\"hunt\":", Partial(r))
+		if err := enc.Encode(r.Hunt.Result); err != nil {
+			return err
+		}
 	}
 	out.WriteString(",\"coverage\":")
 	if err := enc.Encode(r.Stats.Days); err != nil {

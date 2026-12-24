@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lucidbit/argus-scan/internal/hunt"
 	"github.com/lucidbit/argus-scan/internal/logs"
 	"github.com/lucidbit/argus-scan/internal/report"
 	"github.com/lucidbit/argus-scan/internal/safe"
@@ -78,9 +79,14 @@ Use one application per run if hostnames are missing.
                      or write a single .json, .jsonl or .txt file
   -h, --help         show this help
 
+Optional request review
+  --profile hunt     add the built-in web checks (default core)
+  --matches          export all matched requests to stdout, FILE.jsonl or a bundle
+  --rules DIR        add local rules. See argus rules --help for team packs.
+
 Exit codes
   0  no findings and adequate coverage      1  input, usage or output error
-  2  findings, including rotation groups    3  incomplete under --strict
+  2  findings or optional hunt leads        3  incomplete under --strict
   4  incomplete without findings          130  interrupted
 
 With a report directory, --json or --jsonl also writes to stdout.
@@ -88,6 +94,11 @@ Use -- before paths that look like commands or options.
 `
 
 type options struct {
+	profile, rules                                             string
+	matches                                                    bool
+	packs, trust, pins, floors                                 []string
+	stage                                                      string
+	outputs                                                    []report.Output
 	selection                                                  logs.Selection
 	experimental, bundle, events, timeline                     bool
 	ipList, ipFile                                             string
@@ -100,7 +111,7 @@ type options struct {
 func valueOption(arg string) bool {
 	key, _, _ := strings.Cut(arg, "=")
 	switch key {
-	case "--config", "--memory-limit", "--allow", "--experimental", "--top", "--keyword", "--ioc-file", "--since", "--until", "--trusted-proxies", "--app", "--format", "--ip", "--ip-file":
+	case "--profile", "--rules", "--pack", "--trust", "--pin", "--min-version", "--config", "--memory-limit", "--allow", "--experimental", "--top", "--keyword", "--ioc-file", "--since", "--until", "--trusted-proxies", "--app", "--format", "--ip", "--ip-file":
 		return true
 	}
 	return false
@@ -115,6 +126,8 @@ func parse(args []string) (options, error) {
 		case arg == "-h" || arg == "--help":
 			o.help = true
 			return o, nil
+		case arg == "--matches":
+			o.matches = true
 		case arg == "--details":
 			o.details = true
 		case arg == "--plain":
@@ -141,6 +154,24 @@ func parse(args []string) (options, error) {
 				return o, fmt.Errorf("a value is required for %s", key)
 			}
 			switch key {
+			case "--profile":
+				if o.profile != "" || value != "core" && value != "hunt" {
+					return o, errors.New("select one --profile core or --profile hunt")
+				}
+				o.profile = value
+			case "--rules":
+				if o.rules != "" {
+					return o, errors.New("select one --rules directory")
+				}
+				o.rules = value
+			case "--pack":
+				o.packs = append(o.packs, value)
+			case "--trust":
+				o.trust = append(o.trust, value)
+			case "--min-version":
+				o.floors = append(o.floors, value)
+			case "--pin":
+				o.pins = append(o.pins, value)
 			case "--experimental":
 				if value != "ai-assessment" {
 					return o, errors.New("--experimental expects ai-assessment")
@@ -220,15 +251,24 @@ func parse(args []string) (options, error) {
 	if o.json && o.jsonl {
 		return o, errors.New("choose one of --json and --jsonl")
 	}
+	if o.matches && (o.share || o.json || o.jsonl || o.events) {
+		return o, errors.New("choose --matches alone for private request records or another output format")
+	}
 	// A trailing directory separator always requests a bundle. Do this
 	// before cleaning the path and without inspecting the filesystem.
 	if o.output != "" {
 		switch strings.ToLower(filepath.Ext(o.output)) {
 		case ".json":
+			if o.matches {
+				return o, errors.New("--matches needs a .jsonl file or report directory")
+			}
 			o.json = true
 		case ".jsonl":
-			o.jsonl = true
+			o.jsonl = !o.matches
 		case ".txt":
+			if o.matches {
+				return o, errors.New("--matches needs a .jsonl file or report directory")
+			}
 			// An explicit format flag takes precedence for a text file.
 		default:
 			o.bundle = true
@@ -319,7 +359,9 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			fmt.Fprintln(stderr, "argus: stopped")
 			return 130
 		}
-		if share {
+		if share && slices.Contains(args, "--matches") {
+			fmt.Fprintln(stderr, "argus: choose --share for aggregate counts or --matches for private request records.")
+		} else if share {
 			fmt.Fprintln(stderr, "argus: operation failed. Check the options, input and output permissions.")
 		} else {
 			fmt.Fprintln(stderr, "argus:", safe.Text(err.Error()))
@@ -333,6 +375,17 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	selftest := args[0] == "selftest"
 	demo := args[0] == "demo" || selftest
 	switch args[0] {
+	case "rules":
+		// "rules" was already a valid relative log path before the pilot.
+		// Prefer that path for ordinary scans. Explicit subcommands still work.
+		if !rulesCommandRequested(args[1:]) {
+			break
+		}
+		code, err := runRules(ctx, args[1:], stdin, stdout, stderr)
+		if err != nil {
+			return fail(err)
+		}
+		return code
 	case "formats", "show":
 		if err := inspect(ctx, args, stdin, stdout); err != nil {
 			return fail(err)
@@ -375,66 +428,16 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if index := slices.Index(o.paths, "-"); index >= 0 && slices.Contains(o.paths[index+1:], "-") {
 		return fail(errors.New("use stdin only once"))
 	}
-	config := scan.Options{Selection: o.selection, ExperimentalAI: o.experimental, Top: o.top, SeparateFiles: o.separate, Triage: triage.Options{Keyword: o.keyword}}
-	files, err := logs.Expand(o.paths)
+	catalog, err := loadCatalog(o)
 	if err != nil {
 		return fail(err)
 	}
-	protected := slices.Clone(files)
-	// Auxiliary inputs may live beside logs. Protect them from output
-	// replacement and exclude their aliases from the log reader.
-	exclude := func(entry logs.Input) {
-		protected = append(protected, entry)
-		files = slices.DeleteFunc(files, func(in logs.Input) bool { return in.Info != nil && os.SameFile(entry.Info, in.Info) })
+	if demo && o.profile == "hunt" {
+		stdin = strings.NewReader(huntDemo)
 	}
-	if o.config != "" {
-		entry, settings, digest, err := loadOption(o.config, 64<<10, triage.ReadConfig)
-		if err != nil {
-			return fail(err)
-		}
-		config.Triage.Config, config.Selection.ConfigSHA = settings, digest
-		exclude(entry)
-	}
-	for _, list := range []struct {
-		path string
-		dest **triage.Watch
-		hash *string
-		read func(io.Reader) (*triage.Watch, error)
-	}{
-		{o.watch, &config.Triage.Watch, &config.Selection.WatchSHA, triage.ReadIndicators},
-		{o.allow, &config.Allow, &config.Selection.AllowSHA, triage.ReadWatch},
-	} {
-		if list.path == "" {
-			continue
-		}
-		entry, watch, digest, err := loadOption(list.path, 16<<20, list.read)
-		if err != nil {
-			return fail(err)
-		}
-		*list.dest, *list.hash = watch, digest
-		exclude(entry)
-	}
-	if o.ipList != "" {
-		w, err := scan.ParseWatch(o.ipList)
-		if err != nil {
-			return fail(err)
-		}
-		config.Watch = w
-	}
-	if o.ipFile != "" {
-		entry, w, digest, err := loadOption(o.ipFile, 1<<20, scan.ReadWatch)
-		if err != nil {
-			return fail(err)
-		}
-		config.Watch, config.Selection.IPWatchSHA = config.Watch.Merge(w), digest
-		exclude(entry)
-	}
-	config.Timeline = o.timeline
-	if config.Triage.Config != nil {
-		config.TimelineRows = config.Triage.Config.MaxTimelineRows
-	}
-	if len(files) == 0 {
-		return fail(errors.New("provide at least one log in addition to the config and address lists"))
+	config, files, protected, err := prepareInputs(o, catalog.Inputs)
+	if err != nil {
+		return fail(err)
 	}
 	if o.bundle {
 		o.output = filepath.Clean(o.output)
@@ -449,11 +452,12 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			}
 		}
 	}
-	machine := o.json || o.jsonl || o.events || o.share
+	enabled := o.matches || len(catalog.Rules) > 0
+	machine := o.json || o.jsonl || o.events || o.share || o.matches
 	color := !o.plain && !machine && o.output == "" && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" && supportsColor(stdout)
 	ascii := o.output == "" && asciiOnly()
 	if o.output == "" && !machine {
-		if err := report.Header(stdout, o.paths, o.plain, color, ascii); err != nil {
+		if err := report.Header(stdout, o.headerPaths(demo && enabled), o.plain, color, ascii); err != nil {
 			return fail(err)
 		}
 	}
@@ -462,13 +466,30 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if !o.share && terminal(stderr) {
 		progress = status.show
 	}
-	// This process runs one investigation. Respect a lower GOMEMLIMIT from the host.
-	if prior := debug.SetMemoryLimit(-1); prior > o.selection.Memory {
-		debug.SetMemoryLimit(o.selection.Memory)
-		defer debug.SetMemoryLimit(prior)
+	defer limitMemory(o.selection.Memory)()
+	var review *hunt.Review
+	if enabled {
+		defer func() {
+			if review != nil {
+				review.Close()
+			}
+		}()
 	}
 	var result *scan.Result
 	analyze := func(w io.Writer) error {
+		if enabled {
+			var stream io.Writer
+			if o.matches {
+				stream = w
+			}
+			review, err = hunt.New(ctx, catalog, report.Version, stream, o.separate)
+			if err != nil {
+				return err
+			}
+			review.Demo = demo
+			review.CountsOnly = o.share
+			config.OnRequest = review.Observe
+		}
 		var events *report.Events
 		if o.events {
 			events = report.NewEvents(w)
@@ -476,13 +497,30 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		var scanErr error
 		result, scanErr = scan.WithOptions(ctx, files, stdin, progress, config)
-		if scanErr != nil || events == nil {
+		if scanErr != nil {
 			return scanErr
 		}
-		return events.Finish(result)
+		if review != nil {
+			if err := finishReview(ctx, review, result); err != nil {
+				return err
+			}
+		}
+		if events != nil {
+			return events.Finish(result)
+		}
+		return nil
 	}
 	var written report.Output
-	if o.events && o.output != "" {
+	singleStream := (o.events || o.matches) && o.output != "" && !o.bundle
+	if o.matches && o.bundle {
+		o.stage, err = os.MkdirTemp(filepath.Dir(o.output), ".argus-bundle-*")
+		if err != nil {
+			return fail(err)
+		}
+		defer os.RemoveAll(o.stage)
+		written, err = save(ctx, filepath.Join(o.stage, "matches.jsonl"), analyze)
+		o.outputs = append(o.outputs, written)
+	} else if singleStream {
 		written, err = save(ctx, o.output, analyze)
 		if err == nil {
 			err = sidecar(ctx, written, o.output)
@@ -495,7 +533,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if err != nil {
 		return fail(err)
 	}
-	if o.events && o.output != "" {
+	if singleStream {
 		fmt.Fprintln(stderr, "argus: report written to", safe.Text(o.output), "(SHA-256 "+written.SHA256+")")
 	}
 	if selftest {
@@ -506,7 +544,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			return fail(err)
 		}
 	}
-	if !o.events {
+	if !o.events && (!o.matches || o.bundle) {
 		if err := writeReport(ctx, result, o, color, stdout, stderr); err != nil {
 			return fail(err)
 		}
@@ -517,6 +555,23 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return 0
 	}
 	return resultCode(result, o.strict)
+}
+
+// This process runs one investigation. Respect a lower GOMEMLIMIT from the host.
+func limitMemory(limit int64) func() {
+	if prior := debug.SetMemoryLimit(-1); prior > limit {
+		debug.SetMemoryLimit(limit)
+		return func() { debug.SetMemoryLimit(prior) }
+	}
+	return func() {}
+}
+
+// The built-in demo uses the stdin reader, but its requests are synthetic.
+func (o options) headerPaths(synthetic bool) []string {
+	if synthetic {
+		return []string{"Built-in synthetic demo"}
+	}
+	return o.paths
 }
 
 func writeReport(ctx context.Context, result *scan.Result, o options, color bool, stdout, stderr io.Writer) error {
@@ -535,7 +590,7 @@ func writeReport(ctx context.Context, result *scan.Result, o options, color bool
 			return report.JSON(w, result)
 		}
 		if o.output != "" {
-			if err := report.Header(w, o.paths, o.plain, false, false); err != nil {
+			if err := report.Header(w, o.headerPaths(result.Hunt != nil && result.Hunt.Demo), o.plain, false, false); err != nil {
 				return err
 			}
 		}
@@ -548,7 +603,7 @@ func writeReport(ctx context.Context, result *scan.Result, o options, color bool
 	var all report.Output
 	if o.bundle {
 		var err error
-		if listed, all, err = bundle(ctx, o.output, result, o.share); err != nil {
+		if listed, all, err = renderBundle(ctx, o.output, result, o.share, o.stage, o.outputs); err != nil {
 			return err
 		}
 		destination = filepath.Join(o.output, "report.html")
@@ -569,6 +624,9 @@ func writeReport(ctx context.Context, result *scan.Result, o options, color bool
 		digest = " (SHA-256 " + written.SHA256 + ")"
 	}
 	if !o.share {
+		if result.Hunt != nil && terminal(stderr) {
+			report.HuntSummary(stderr, result)
+		}
 		fmt.Fprintln(stderr, "argus: report written to", safe.Text(destination)+digest)
 	}
 	// One value to note in the case records covers every file.
@@ -594,7 +652,7 @@ func resultCode(result *scan.Result, strict bool) int {
 	switch {
 	case strict && partial:
 		return 3
-	case result.Review.Total > 0 || len(result.Review.Rotations) > 0:
+	case result.Review.Total > 0 || len(result.Review.Rotations) > 0 || result.Hunt != nil && result.Hunt.Counts.Leads > 0:
 		return 2
 	case partial:
 		return 4
@@ -609,4 +667,77 @@ func count(n int, word string) string {
 		return "1 " + word
 	}
 	return safe.Count(n) + " " + word + "s"
+}
+
+func prepareInputs(o options, auxiliary []logs.Input) (scan.Options, []logs.Input, []logs.Input, error) {
+	config := scan.Options{Selection: o.selection, ExperimentalAI: o.experimental, Top: o.top, SeparateFiles: o.separate, Triage: triage.Options{Keyword: o.keyword}}
+	files, err := logs.Expand(o.paths)
+	if err != nil {
+		return config, nil, nil, err
+	}
+	protected := slices.Clone(files)
+	// Auxiliary inputs may live beside logs. Protect them from output
+	// replacement and exclude their aliases from the log reader.
+	exclude := func(entry logs.Input) {
+		protected = append(protected, entry)
+		files = slices.DeleteFunc(files, func(in logs.Input) bool {
+			return in.Info != nil && os.SameFile(entry.Info, in.Info) || in.Archive != nil && os.SameFile(entry.Info, in.Archive)
+		})
+	}
+	for _, ref := range auxiliary {
+		exclude(ref)
+	}
+	if o.config != "" {
+		entry, settings, digest, err := loadOption(o.config, 64<<10, triage.ReadConfig)
+		if err != nil {
+			return config, nil, nil, err
+		}
+		config.Triage.Config, config.Selection.ConfigSHA = settings, digest
+		exclude(entry)
+	}
+	for _, list := range []struct {
+		path string
+		dest **triage.Watch
+		hash *string
+		read func(io.Reader) (*triage.Watch, error)
+	}{
+		{o.watch, &config.Triage.Watch, &config.Selection.WatchSHA, triage.ReadIndicators},
+		{o.allow, &config.Allow, &config.Selection.AllowSHA, triage.ReadWatch},
+	} {
+		if list.path == "" {
+			continue
+		}
+		entry, watch, digest, err := loadOption(list.path, 16<<20, list.read)
+		if err != nil {
+			return config, nil, nil, err
+		}
+		*list.dest, *list.hash = watch, digest
+		exclude(entry)
+	}
+	if o.ipList != "" {
+		w, err := scan.ParseWatch(o.ipList)
+		if err != nil {
+			return config, nil, nil, err
+		}
+		config.Watch = w
+	}
+	if o.ipFile != "" {
+		entry, w, digest, err := loadOption(o.ipFile, 1<<20, scan.ReadWatch)
+		if err != nil {
+			return config, nil, nil, err
+		}
+		config.Watch, config.Selection.IPWatchSHA = config.Watch.Merge(w), digest
+		exclude(entry)
+	}
+	config.Timeline = o.timeline
+	if config.Triage.Config != nil {
+		config.TimelineRows = config.Triage.Config.MaxTimelineRows
+	}
+	if len(files) == 0 {
+		if len(auxiliary) > 0 {
+			return config, nil, nil, errors.New("provide log files separately from rule files, packs and keys")
+		}
+		return config, nil, nil, errors.New("provide at least one log in addition to the config and address lists")
+	}
+	return config, files, protected, nil
 }

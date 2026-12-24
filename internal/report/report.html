@@ -22,11 +22,29 @@ article>strong{font-size:1.05rem}
 .attribution{background:#ece9ff;color:#49388a}
 .exploit{background:#ffe3dc;color:#862d1e}
 @media print{body{background:#fff}article{break-inside:avoid}}
-</style></head>
-<body><header><div>ARGUS &nbsp; <small>{{.Version}} · OFFLINE REVIEW{{if .Share}} · AGGREGATES ONLY{{end}}</small></div></header>
+{{if .Hunt}}
+a{color:#00665f;text-underline-offset:.16em;font-weight:600}a:focus-visible,summary:focus-visible{outline:3px solid #a75413;outline-offset:4px}
+.huntbar,.route,.response,.rule>div,.advice>div,.jumpto{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.2em .9em}
+.huntbar,.jumpto{margin:1em 0;padding:.85em 1em;border-radius:10px;background:#13364a;color:white}
+.huntbar small,.huntbar a,.jumpto a{color:#bcf4ea}.huntbar span{display:inline-block;margin-left:1em;font-size:.9em}
+.jumpto strong{color:#bcf4ea}.gap{background:#fff4db;color:#634009;border-left:3px solid #d69124;padding:.6em .9em;font-size:.91em}
+.lead{padding:0;border-top:3px solid #087a72}.route{padding:.9em 1.2em}.route h3{margin:.25em 0 .1em;font-size:1.19em}
+.route h3 span{color:#00665f;font-size:.85em}.route small span+span{margin-left:1em}
+.lead details{margin:0}.lead .request{padding:0}.request summary{padding:.9em 1.2em;font-weight:500}.request[open]>summary{background:#edf6f5}
+.request time{font-variant-numeric:tabular-nums;font-weight:650;margin:0 1em 0 .35em}
+.request summary b{font-size:.84em;margin:0 1em 0 0}.request summary small{margin-left:1em}
+.state-origin_recorded{background:#ceeae3;color:#07594d}.state-blocked{background:#e7ecf0;color:#394959}.state-edge_only,.state-conflict,.state-catch_all{background:#fff0cb;color:#735318}
+.detail,.lead>p{padding:.45em 1.2em}.response{padding:.3em 0}.response strong::first-letter{text-transform:uppercase}
+.advice{padding:.8em 1em;border-radius:7px;background:#f3f6fa;margin:.55em 0}.advice p{font-size:.94em;margin:.35em 0 0}.advice p strong{color:#00665f}
+.more summary,.verify summary{padding:.15em 0;font-size:.9em}.downloads,.rule{font-size:.94em}.rule{padding:.75em 1em;background:white;border-bottom:1px solid #d7dfe9;overflow-wrap:anywhere}.rule p{margin:0}
+:target{scroll-margin:1.5rem}article:target{border-color:#087a72;box-shadow:0 0 0 2px #087a72}
+@media print{details.request::details-content,details.more::details-content{display:block!important;content-visibility:visible!important}.lead{break-inside:auto}.request{break-inside:avoid}.downloads{display:none}}
+@media(max-width:620px){.request time{display:inline-block;margin:0 0 .45em;width:90%;font-size:.9em}.request summary,.detail,.route{padding:.8em}.huntbar span{display:block;margin:0}.request summary small{margin-left:.3em}.request summary b{margin-right:.3em}.route small span{display:inline-block}}
+{{end}}</style></head>
+<body><header><div>ARGUS &nbsp; <small>{{.Version}} · OFFLINE REVIEW{{if .Demo}} · SYNTHETIC DEMO{{end}}{{if .Share}} · AGGREGATES ONLY{{end}}</small></div></header>
 <main>
-<h1>{{if or .Visits .Groups}}{{plural .Visits "visit"}} to review · {{plural .Groups "possible IP rotation group"}}{{else if .Partial}}Insufficient coverage to clear the window{{else}}No findings in assessable traffic{{end}}</h1>
-<p>{{plural .Requests "request"}} · {{plural .Skipped "skipped line"}} · {{if .Partial}}<b class="partial">Partial coverage</b>{{else}}Coverage adequate for the selected records{{end}}</p>
+<h1>{{if or .Visits .Groups}}{{plural .Visits "visit"}} to review · {{plural .Groups "possible IP rotation group"}}{{else if and .Counts .Counts.Leads}}{{plural .Counts.Leads "request"}} to review{{if .Hunt}} on {{plural .Hunt.EndpointCount "endpoint"}}{{end}}{{else if and .Counts (not .Requests)}}No requests in selection{{else if .Partial}}Insufficient coverage to clear the window{{else}}No findings in assessable traffic{{end}}</h1>
+<p>{{plural .Requests "request"}} · {{if and .Counts (not .Visits) (not .Groups)}}0 visits flagged · 0 rotation groups · {{end}}{{plural .Skipped "skipped line"}} · {{if .Partial}}<b class="partial">Partial coverage</b>{{else}}Coverage adequate for the selected records{{end}}</p>
 {{if .Visits}}
 <p><strong>Threat severity</strong> &nbsp;{{index .Severities "critical"}} critical · {{index .Severities "high"}} high · {{index .Severities "medium"}} medium · {{index .Severities "low"}} low</p>
 <p><strong>Investigation priority</strong> &nbsp;{{index .Priorities "high"}} high · {{index .Priorities "medium"}} medium · {{index .Priorities "low"}} low</p>
@@ -34,9 +52,9 @@ article>strong{font-size:1.05rem}
 {{end}}
 {{if .OmittedVisits}}<p>{{plural .OmittedVisits "lower-ranked visit"}} omitted. Totals include all visits to review.</p>{{end}}
 {{if .OmittedGroups}}<p>{{plural .OmittedGroups "lower-ranked rotation group"}} omitted. Totals include all detected groups.</p>{{end}}
-{{if .Share}}<p>This aggregate report omits identifiers and individual evidence.</p>{{else}}
+{{if .Counts}}{{if .Share}}<p>{{plural .Counts.Leads "lead request"}} · {{plural .Counts.LeadHits "optional hit"}} · {{.Counts.OptionalOnly}} optional only · {{.Counts.Overlap}} also matched core · {{.Counts.NativeOnly}} core only</p>{{else if .Rows}}<div class="jumpto"><span><strong>{{plural .Counts.Leads "hunt lead"}} · {{.Counts.OptionalOnly}} optional only</strong> &nbsp; {{.Counts.Overlap}} also matched core</span><a href="#queue">Review findings ↓</a><a href="#hunt">View request review ↓</a></div>{{else}}{{template "leads" .}}{{end}}{{end}}{{if .Share}}<p>This aggregate report omits identifiers and individual evidence.</p>{{else}}
 {{if or .OmittedVisits .OmittedGroups}}<p>Use <code>--events -o events.jsonl</code> to save every detected visit and rotation group.</p>{{end}}
-<h2>Coverage in UTC</h2>
+<h2{{if .Hunt}} id="coverage"{{end}}>Coverage in UTC</h2>
 {{range .Read.Days}}<span class="day {{.Grade}}">{{.Date}} · {{.Grade}}{{if .Gap}} · gap over 1 h{{end}}</span>{{else}}No dated records{{end}}
 {{if .Read.ScopeIssues}}<details><summary>Coverage issues by application and observation point</summary>
 {{range .Read.ScopeIssues}}<div>{{.Date}} · {{.Grade}}{{if .Host}} · {{.Host}}{{end}}{{if .Point}} · {{.Point}}{{end}}{{if .Source}} · source {{.Source}}{{end}}{{if .Gap}} · gap over 1 h{{end}}</div>{{end}}</details>{{end}}
@@ -49,10 +67,10 @@ article>strong{font-size:1.05rem}
 {{if .Read.Segments}}<p>{{.Read.Segments}} extra segments may limit visit-level assessment.</p>{{end}}
 {{if .Read.Correlation.Examples}}<details><summary>Request ID comparisons</summary>
 {{range .Read.Correlation.Examples}}<p>{{.Reason}}</p>{{range .Observations}}<div class="evidence"><code>{{observed .}}</code></div>{{end}}{{end}}</details>{{end}}
-<h2>Review queue</h2>
+{{if or (not .Hunt) .Rows}}<h2{{if .Hunt}} id="queue"{{end}}>Review queue</h2>
 <p>Severity describes the observed activity. Priority tells you what to investigate first, based on the recorded outcomes.</p>
 <p>Attack attribution is an estimate. Shared addresses and ordinary scripts can produce similar patterns. Client labels can be imitated. HTTP responses alone cannot establish authentication or data access. Rotation groups may overlap with visits.</p>
-{{range .Rows}}<article>
+{{range .Rows}}<article{{if $.Hunt}} id="{{.ID}}"{{end}}>
 <strong>{{.ID}} · {{clients .Observed.Clients}}</strong> {{.Application}} {{.Point}}
 {{if .AgentConfidence}}<p><b class="attribution">{{attackLabel .Attribution}}</b> <small>{{.AgentConfidence}} confidence in agent activity</small><br>{{.AttributionReason}}</p>{{end}}
 {{range .Exploits}}<p><b class="exploit">{{exploit .}}</b>{{if .Commands}}<br><small>Commands: {{quoteAll .Commands}}</small>{{end}}{{range .Inputs}}<br><small>Reads {{.}}</small>{{end}}</p>{{end}}
@@ -70,7 +88,7 @@ article>strong{font-size:1.05rem}
 <p><strong>Next</strong> &nbsp;{{.Next}}</p>
 <details><summary>Review supporting records</summary>
 {{range .Evidence}}<div class="evidence"><strong>{{.Signal}}</strong> &nbsp;{{.Description}}<br><code>{{observed .Record}}</code></div>{{end}}
-</details></article>{{end}}
+</details></article>{{end}}{{end}}{{if and .Hunt .Rows}}{{template "leads" .}}{{end}}
 <details><summary>Inputs and provenance</summary>
 <p>Argus {{.Version}} · embedded rules, unsigned · no online enrichment</p>
 {{range .Read.Files}}<p>{{.Path}} · {{.Lines}} lines<br><code>{{if .SHA256}}{{.SHA256}}{{else}}Digest unavailable{{end}}</code></p>{{end}}

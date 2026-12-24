@@ -1,0 +1,27 @@
+{
+  "schema": "argus.rule/1",
+  "id": "acme/export-large",
+  "revision": 1,
+  "title": "Large 2xx response from the export endpoint",
+  "author": "Acme Security",
+  "source": "Acme Reports · SEC-118",
+  "when": {
+    "all": [
+      {"host":"reports.example.test"},
+      {"method":"GET"},
+      {"path":"/internal/export"},
+      {"origin.status":{"between":[200,299]}},
+      {"origin.bytes":{"gte":1048576}}
+    ]
+  },
+  "expected_use": "A scheduled reporting job uses this option.",
+  "limit": "The logged size can include overhead. A response of this size does not establish its contents.",
+  "next": "Compare the recorded size and time with expected report runs.",
+  "examples": [
+    {"expect":"match","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","origin":{"status":200,"bytes":1048576}}},
+    {"expect":"miss","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","origin":{"status":200,"bytes":1048575}}},
+    {"expect":"miss","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","origin":{"status":403,"bytes":1572864}}},
+    {"expect":"unknown","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","edge":{"status":200,"bytes":1572864}}},
+    {"expect":"unknown","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","origin":{"status":200}}}
+  ]
+}

@@ -303,11 +303,21 @@ func (p *Parser) delimitedRecord(vals []string) (Request, bool) {
 		if q := m["query"]; q != "" && !strings.Contains(target, "?") {
 			target += "?" + q
 		}
+		complete := m.get("url") != "" || strings.Contains(m["path"], "?")
 		_, path, query := splitRequest("GET " + target)
 		for _, k := range []string{"url", "path", "query"} {
 			delete(m, k)
 		}
 		m["cs-uri-stem"], m["cs-uri-query"] = path, query
+		if !slices.Contains(p.fields, "query") && !complete {
+			delete(m, "cs-uri-query")
+		}
+		r, ok := fromFields(m)
+		if complete {
+			r.TargetUnknown = false
+			r.TrailingQuestion = query == "" && strings.HasSuffix(target, "?")
+		}
+		return r, ok
 	}
 	return fromFields(m)
 }

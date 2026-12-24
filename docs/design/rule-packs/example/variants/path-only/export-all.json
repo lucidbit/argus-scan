@@ -1,0 +1,24 @@
+{
+  "schema": "argus.rule/1",
+  "id": "acme/export-all",
+  "revision": 2,
+  "title": "Any report export request",
+  "author": "Acme Security",
+  "source": "Acme Reports · SEC-118",
+  "when": {
+    "all": [
+      {"host":"reports.example.test"},
+      {"method":"GET"},
+      {"path":"/internal/export"}
+    ]
+  },
+  "expected_use": "A scheduled reporting job uses this option.",
+  "limit": "The route alone cannot identify the selected rows.",
+  "next": "Check the export audit log for the actor, job ID and rows returned.",
+  "examples": [
+    {"expect":"match","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","query":"format=csv&all=1"}},
+    {"expect":"miss","request":{"host":"reports.example.test","method":"GET","path":"/internal/export-help","query":"all=1"}},
+    {"expect":"match","request":{"host":"reports.example.test","method":"GET","path":"/internal/export","query":"all=10"}},
+    {"expect":"unknown","request":{"method":"GET","path":"/internal/export","query":"all=1"}}
+  ]
+}

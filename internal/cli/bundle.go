@@ -27,12 +27,18 @@ func checkDestination(path string) error {
 // lists the files that report.json names in provenance.outputs, and
 // SHA256SUMS, whose digest covers the whole directory.
 func bundle(ctx context.Context, path string, r *scan.Result, share bool) ([]report.Output, report.Output, error) {
-	stage, err := os.MkdirTemp(filepath.Dir(path), ".argus-bundle-*")
-	if err != nil {
-		return nil, report.Output{}, err
+	return renderBundle(ctx, path, r, share, "", nil)
+}
+
+func renderBundle(ctx context.Context, path string, r *scan.Result, share bool, stage string, outputs []report.Output) ([]report.Output, report.Output, error) {
+	if stage == "" {
+		var err error
+		stage, err = os.MkdirTemp(filepath.Dir(path), ".argus-bundle-*")
+		if err != nil {
+			return nil, report.Output{}, err
+		}
+		defer os.RemoveAll(stage)
 	}
-	defer os.RemoveAll(stage)
-	var outputs []report.Output
 	write := func(name string, render func(io.Writer) error) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -48,6 +54,8 @@ func bundle(ctx context.Context, path string, r *scan.Result, share bool) ([]rep
 	tables := []string{"findings", "evidence", "endpoints", "lookups"}
 	if share {
 		tables = []string{"summary"}
+	} else if r.Hunt != nil {
+		tables = append(tables, "leads", "rules")
 	}
 	if r.Timeline != nil {
 		tables = append(tables, "timeline")

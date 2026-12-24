@@ -50,13 +50,17 @@ Check **Coverage in UTC** for gaps and look for skipped records before relying o
 | --- | --- |
 | Check log fields | `./argus formats detect access.log` |
 | Inspect the top five visits | `./argus access.log --details --top 5` |
+| Try the [offline rule pilot](docs/rules.md) | `./argus demo --profile hunt -o tour` |
+| Review optional leads and save every matched request | `./argus ./logs --profile hunt --matches -o private-case` |
 | Save ranked findings | `./argus access.log -o review.json` |
 | Export all findings | `./argus access.log --events -o events.jsonl` |
 | List every request of each finding and of chosen addresses | `./argus ./logs --timeline --ip 203.0.113.7 -o review` |
 | Share counts only | `./argus access.log --share` |
 | Check a saved report | `./argus verify review.json` |
 
-**Exit code `2` means Argus found something to review.** Coverage can still be partial. In scripts, check `read.partial` in JSON or use [`--strict`](docs/usage.md#exit-codes).
+The [rule pack pilot](docs/rules.md) adds grouped request leads without changing how Argus ranks visits. Try the three built-in checks with `--profile hunt`. Teams can also write their own rules, compare changes on the same logs and verify signed packs offline.
+
+**Exit code `2` means Argus found something to review.** Coverage can still be partial. In scripts, check `read.partial` in core JSON, top-level `partial` with optional review, or use [`--strict`](docs/usage.md#exit-codes).
 
 ## Large inputs and privacy
 
